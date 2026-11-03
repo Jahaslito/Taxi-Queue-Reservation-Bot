@@ -62,12 +62,34 @@ router.post(
               subscriptionId: driver.stripe_subscription_id,
               setupIntentId:  session.setup_intent,
             });
-            // The NEW card declined too — record why, so the Payment Required
-            // screen tells them instead of looking like nothing happened.
-            if (!result.allSettled && result.lastFailureReason) {
-              await Driver.update(driver.id, { last_payment_error: result.lastFailureReason });
+
+            // Self-heal: reactivate the driver DIRECTLY from the subscription's
+            // post-settlement status instead of relying on the async
+            // invoice.payment_succeeded event. That event never fires when there
+            // was no open invoice to pay, which is exactly how drivers got stuck
+            // on the paywall with a card saved but no access.
+            if (['active', 'trialing'].includes(result.subscriptionStatus)) {
+              await Driver.update(driver.id, {
+                subscription_status:    result.subscriptionStatus,
+                is_active:              true,
+                card_required_by:       null,
+                subscription_cancel_at: null,
+                last_payment_error:     null,
+              });
+              console.log(`[Stripe Webhook] Driver ${driver.id} reactivation setup → ${result.subscriptionStatus} (balance ${result.allSettled ? 'settled' : 'NOT fully settled'}, ${result.paidCount}/${result.attempted} invoice(s) paid)`);
+              break;
             }
-            console.log(`[Stripe Webhook] Driver ${driver.id} reactivation setup — invoice ${result.invoicePaid ? 'paid' : 'not charged (none open)'}${result.allSettled ? '' : ` — FAILED: ${result.lastFailureReason}`}`);
+
+            // Card saved but the subscription is NOT live — either the new card
+            // declined, or the subscription had already aged past reactivation
+            // (canceled/unpaid, no payable invoice). Record why for the Payment
+            // Required screen and log loudly so this surfaces instead of leaving
+            // the driver silently locked out. reactivateCheckout now routes these
+            // drivers to a fresh Checkout, so reaching here should be rare.
+            const stuckReason = result.lastFailureReason
+              || 'Your card was saved, but your previous subscription had already ended. Please resubscribe to continue.';
+            await Driver.update(driver.id, { last_payment_error: stuckReason });
+            console.error(`[Stripe Webhook] Driver ${driver.id} reactivation setup STUCK — sub status ${result.subscriptionStatus ?? 'unknown'}, ${result.paidCount}/${result.attempted} invoice(s) paid. Driver NOT reactivated: ${stuckReason}`);
             break;
           }
 

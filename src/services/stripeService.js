@@ -291,7 +291,22 @@ async function reactivateFromSetupIntent({ customerId, subscriptionId, setupInte
 
   // Settle the entire outstanding balance now, on this card.
   const result = await payAllOpenInvoices(customerId, paymentMethodId);
-  return { paymentMethodId, invoicePaid: result.paidCount > 0, ...result };
+
+  // Re-read the subscription AFTER settling so the webhook can reactivate the
+  // driver directly from this status instead of waiting on the async
+  // invoice.payment_succeeded event — which NEVER fires when there was no open
+  // invoice to pay. Best-effort: a lookup failure leaves it null.
+  let subscriptionStatus = null;
+  if (subscriptionId) {
+    try {
+      const sub = await stripe.subscriptions.retrieve(subscriptionId);
+      subscriptionStatus = sub.status;
+    } catch (err) {
+      console.error(`[Stripe] Could not re-read subscription ${subscriptionId} after reactivation: ${err.message}`);
+    }
+  }
+
+  return { paymentMethodId, invoicePaid: result.paidCount > 0, subscriptionStatus, ...result };
 }
 
 /**

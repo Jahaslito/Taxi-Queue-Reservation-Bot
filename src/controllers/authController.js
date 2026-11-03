@@ -446,14 +446,17 @@ async function createCheckoutSession(req, res, next) {
   }
 }
 
-// ─── Reactivate a past_due subscription (re-add card + immediate charge) ──────
-// For a driver whose subscription went `past_due` after a failed payment. They
-// still have a LIVE subscription, so we must NOT create a second one — instead
-// we open a setup-mode Checkout to collect a new card; the webhook then settles
-// the open invoice immediately (see stripeService.reactivateFromSetupIntent).
-//
-// Falls back to a normal Checkout (new subscription, charged at checkout) if the
-// driver somehow has no live subscription to reactivate.
+// ─── Reactivate after a failed payment (re-add card + immediate charge) ───────
+// Routes by the driver's LIVE Stripe status (resolved on demand), never by the
+// ids on our row — those persist after dunning cancels the subscription, which
+// is what used to strand long-locked-out drivers on a setup-mode flow with no
+// payable invoice (card saved, nothing charged, still paywalled):
+//   • already active/trialing on Stripe → let them in (no new session)
+//   • live & past_due                   → setup-mode Checkout; the webhook pays
+//                                         the open invoice immediately
+//   • canceled / unpaid / none          → fresh subscription Checkout, charged
+//                                         at checkout so they're reactivated the
+//                                         moment they add a valid card
 async function reactivateCheckout(req, res, next) {
   try {
     const driver = await Driver.findByIdWithCredentials(req.driverId);
@@ -468,37 +471,48 @@ async function reactivateCheckout(req, res, next) {
       throw err;
     }
 
-    // No live subscription/customer to reactivate → behave like a fresh signup,
-    // but charge at checkout (skipTrial) since they've used the service before.
-    if (!driver.stripe_customer_id || !driver.stripe_subscription_id) {
-      // Same duplicate-subscription guard as create-checkout: the sub id can be
-      // missing from the row while a live subscription exists on Stripe.
-      if (driver.stripe_customer_id) {
-        const status = await syncSubscriptionFromStripe(driver);
-        if (['active', 'trialing'].includes(status)) {
-          console.log(`[Billing] Driver ${driver.id} reactivate-checkout skipped — live subscription already on Stripe (${status})`);
-          return res.json({ already_subscribed: true, subscription_status: status });
-        }
+    // Resolve the driver's REAL subscription state from Stripe before choosing a
+    // flow. The stripe_customer_id / stripe_subscription_id on our row PERSIST
+    // after Stripe's dunning cancels the subscription, so routing off the row
+    // alone sends long-locked-out drivers down a setup-mode flow that has no
+    // payable invoice — the card saves but nothing charges or reactivates them.
+    let liveStatus = null;
+    if (driver.stripe_customer_id) {
+      liveStatus = await syncSubscriptionFromStripe(driver);
+      // Already paid (webhook lagged / PWA return gap) — let them straight in.
+      if (['active', 'trialing'].includes(liveStatus)) {
+        console.log(`[Billing] Driver ${driver.id} reactivate-checkout skipped — live subscription already on Stripe (${liveStatus})`);
+        return res.json({ already_subscribed: true, subscription_status: liveStatus });
       }
-      let customerId = driver.stripe_customer_id;
-      if (!customerId) {
-        const customer = await stripeService.createCustomer(driver);
-        customerId = customer.id;
-        await Driver.update(driver.id, { stripe_customer_id: customerId });
-      }
-      const checkout = await stripeService.createCheckoutSession({
-        customerId,
-        driverId:  driver.id,
-        skipTrial: true,
-      });
-      return res.json({ url: checkout.url });
     }
 
-    const session = await stripeService.createSetupSession({
-      customerId: driver.stripe_customer_id,
-      driverId:   driver.id,
+    // A still-live past_due subscription CAN be settled in place: collect a card
+    // via setup-mode Checkout; the webhook then pays the open invoice IMMEDIATELY
+    // (reactivateFromSetupIntent → payAllOpenInvoices), flipping it back to active.
+    if (driver.stripe_customer_id && liveStatus === 'past_due') {
+      const session = await stripeService.createSetupSession({
+        customerId: driver.stripe_customer_id,
+        driverId:   driver.id,
+      });
+      return res.json({ url: session.url });
+    }
+
+    // Everything else — no subscription at all, or one that already aged to
+    // canceled / unpaid / incomplete — has no reactivatable invoice. Sell a fresh
+    // subscription instead, charged at Checkout (skipTrial), so the driver is
+    // charged and reactivated the moment they add a valid card.
+    let customerId = driver.stripe_customer_id;
+    if (!customerId) {
+      const customer = await stripeService.createCustomer(driver);
+      customerId = customer.id;
+      await Driver.update(driver.id, { stripe_customer_id: customerId });
+    }
+    const checkout = await stripeService.createCheckoutSession({
+      customerId,
+      driverId:  driver.id,
+      skipTrial: true,
     });
-    res.json({ url: session.url });
+    res.json({ url: checkout.url });
   } catch (err) {
     next(err);
   }

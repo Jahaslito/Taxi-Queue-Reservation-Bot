@@ -272,6 +272,10 @@ window.prepareBillingView = function (profile) {
     setPriceSuffix(false);
     if (ctaNote) { ctaNote.textContent = NEW_SUB_NOTE; ctaNote.style.display = ''; }
   }
+
+  // Try to restore access silently in the background. The manual refresh button
+  // stays hidden unless every attempt fails (runPaywallAutoRecovery is hoisted).
+  runPaywallAutoRecovery();
 };
 
 // ─── Paywall self-heal ────────────────────────────────────────────────────────
@@ -313,13 +317,55 @@ async function syncPaywallStatus(force = false) {
   }
 }
 
+// ─── Background paywall auto-recovery ──────────────────────────────────────────
+// A driver who has already paid (or just added a card) must NOT have to press a
+// button to get back in. Whenever the paywall is on screen we verify access
+// against Stripe silently in the background — several spaced-out attempts, each
+// of which also settles a freshly-added card server-side. The moment one
+// succeeds the driver is routed straight to the dashboard. Only after EVERY
+// background attempt has failed do we reveal the manual "Already paid? Refresh
+// status" escape hatch.
+
+function showRefreshButton(show) {
+  const btn = document.getElementById('btn-billing-refresh');
+  if (btn) btn.style.display = show ? 'flex' : 'none';
+}
+
+let _autoRecoveryRunning = false;
+
+async function runPaywallAutoRecovery() {
+  if (_autoRecoveryRunning) return;   // never stack loops
+  _autoRecoveryRunning = true;
+  showRefreshButton(false);           // hide until — and unless — everything fails
+
+  // A handful of silent attempts spread over ~18s. syncPaywallStatus routes the
+  // driver away and returns true on success, which ends the loop immediately.
+  const delays = [800, 2500, 4000, 6000, 6000];
+  try {
+    for (const delay of delays) {
+      await new Promise((r) => setTimeout(r, delay));
+      if (!billingViewActive()) return;      // navigated away — stop quietly
+      if (await syncPaywallStatus(true)) return; // access restored in background
+    }
+    if (billingViewActive()) showRefreshButton(true); // all failed → show the button
+  } finally {
+    _autoRecoveryRunning = false;
+  }
+}
+
+// Kick off background recovery every time the paywall is prepared/shown (routeDriver
+// calls prepareBillingView just before showing view-billing).
+window.startPaywallAutoRecovery = runPaywallAutoRecovery;
+
 // Re-check when the driver switches back to the app while parked on the paywall
-// (the common return path after paying in the in-app/external browser).
+// (the common return path after paying in the in-app/external browser) — re-run
+// the full silent recovery, which also re-hides the button while it retries.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && billingViewActive()) syncPaywallStatus();
+  if (!document.hidden && billingViewActive()) runPaywallAutoRecovery();
 });
 
-// Manual escape hatch on the paywall: "Already paid? Refresh status"
+// Manual escape hatch on the paywall: "Already paid? Refresh status" — only
+// visible after background recovery has exhausted its attempts.
 document.getElementById('btn-billing-refresh')?.addEventListener('click', async function () {
   this.disabled = true;
   // innerHTML, not textContent — the label includes an inline SVG refresh icon

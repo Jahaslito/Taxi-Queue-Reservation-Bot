@@ -279,13 +279,25 @@ window.__APP_CONFIG__ = { billingEnabled: true }; // safe default until fetched
     } else if (billing === 'canceled') {
       showToast('Billing setup was canceled. You can try again any time.', 'error');
     } else if (billing === 'portal-return') {
-      // Back from the Stripe Billing Portal. If they just canceled (the portal
-      // is configured to cancel immediately), the webhook may still be in
-      // flight — the profile fetched above can be a beat stale. Re-check in
-      // the background and re-route the moment the status flips, so the
-      // lockout screen appears without a manual refresh. Card updates and
-      // no-op portal visits leave the status unchanged and nothing happens.
+      // Back from the Stripe Billing Portal. Two cases to self-heal without a
+      // manual refresh, neither of which may depend on a webhook landing:
+      //   • card update while past_due → the open invoice must be charged. Ask
+      //     the server to sync against Stripe, which settles the balance on the
+      //     new card synchronously (syncSubscriptionFromStripe) and flips the
+      //     driver active — covers the "card updated but not charged" lockout
+      //     even when payment_method.attached never arrives.
+      //   • immediate cancel → status flips the other way; routing on the synced
+      //     status drops them onto the lockout screen right away.
       (async () => {
+        try {
+          const sync = await api('/api/auth/driver/sync-subscription', { method: 'POST' });
+          if (['trialing', 'active'].includes(sync.subscription_status)) {
+            const fresh = await api('/api/driver/profile');
+            showToast('🎉 Subscription active — welcome to SAN Queue!', 'success');
+            routeDriver(fresh);
+            return;
+          }
+        } catch { /* fall through to the status-change poll below */ }
         for (let i = 0; i < 4; i++) {
           await new Promise(r => setTimeout(r, 1500));
           try {

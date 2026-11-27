@@ -310,6 +310,90 @@ async function reactivateFromSetupIntent({ customerId, subscriptionId, setupInte
 }
 
 /**
+ * Settle a customer's open (past-due) invoices SYNCHRONOUSLY, using the newest
+ * card on file — WITHOUT waiting for the `checkout.session.completed` /
+ * `payment_method.attached` webhook.
+ *
+ * This is the webhook-independent recovery path. The reactivate flow collects a
+ * card in setup-mode Checkout, which only SAVES the card — the actual charge was
+ * deferred entirely to the async `checkout.session.completed` webhook. When that
+ * webhook lagged, dropped, or wasn't delivered, the card was saved but never
+ * charged and the driver stayed stranded on the paywall ("card updated but not
+ * charged"). This settles the balance the moment the driver returns to the
+ * paywall (called from syncSubscriptionFromStripe), so reactivation no longer
+ * depends on a webhook arriving.
+ *
+ * Guard against re-charging an already-declined card on every paywall refresh:
+ * only attempts payment when the newest card looks genuinely new — it differs
+ * from the subscription/customer's current default PM, or it was attached at/after
+ * the oldest open invoice was finalized. Otherwise it's the same card that already
+ * failed, so we skip and let the driver add a different one.
+ *
+ * Never throws on a decline; the result reports what settled so the caller can
+ * log it and surface the reason.
+ *
+ * @returns {{ attempted, settled, paidCount, failed, amountPaid, allSettled,
+ *   lastFailureReason, newStatus, paymentMethodId, skipped }}
+ */
+async function settleOpenBalanceNow({ customerId, subscriptionId }) {
+  const stripe = getStripe();
+  const none = {
+    attempted: 0, settled: false, paidCount: 0, failed: 0, amountPaid: 0,
+    allSettled: true, lastFailureReason: null, newStatus: null,
+    paymentMethodId: null, skipped: null,
+  };
+
+  const open = await stripe.invoices.list({ customer: customerId, status: 'open', limit: 100 });
+  if (!open.data.length) return { ...none, skipped: 'no_open_invoice' };
+
+  // Newest card on file.
+  const pms = await stripe.paymentMethods.list({ customer: customerId, type: 'card', limit: 20 });
+  const newestCard = [...pms.data].sort((a, b) => (b.created || 0) - (a.created || 0))[0];
+  if (!newestCard) return { ...none, attempted: open.data.length, allSettled: false, skipped: 'no_card' };
+
+  // Skip if this is the same card that already failed (so a refresh loop doesn't
+  // re-hammer a declined card). "New" = not the current default, OR attached
+  // at/after the oldest open invoice was finalized.
+  const customer       = await stripe.customers.retrieve(customerId);
+  const currentDefault = customer?.invoice_settings?.default_payment_method || null;
+  const oldestFinalized = Math.min(
+    ...open.data.map((i) => i.status_transitions?.finalized_at || i.created || 0),
+  );
+  const looksNew = newestCard.id !== currentDefault || (newestCard.created || 0) >= oldestFinalized;
+  if (!looksNew) {
+    return { ...none, attempted: open.data.length, allSettled: false, paymentMethodId: newestCard.id, skipped: 'card_already_tried' };
+  }
+
+  // Make the new card the default for the customer + subscription so BOTH this
+  // settlement and future renewals use it.
+  await stripe.customers.update(customerId, {
+    invoice_settings: { default_payment_method: newestCard.id },
+  });
+  if (subscriptionId) {
+    try {
+      await stripe.subscriptions.update(subscriptionId, { default_payment_method: newestCard.id });
+    } catch (err) {
+      console.error(`[Stripe] settleOpenBalanceNow — could not set sub ${subscriptionId} default PM: ${err.message}`);
+    }
+  }
+
+  const result = await payAllOpenInvoices(customerId, newestCard.id);
+
+  // Re-read status so the caller can reactivate directly off the post-settlement
+  // truth instead of waiting on invoice.payment_succeeded.
+  let newStatus = null;
+  if (subscriptionId) {
+    try {
+      newStatus = (await stripe.subscriptions.retrieve(subscriptionId)).status;
+    } catch (err) {
+      console.error(`[Stripe] settleOpenBalanceNow — could not re-read sub ${subscriptionId}: ${err.message}`);
+    }
+  }
+
+  return { ...result, settled: result.paidCount > 0, newStatus, paymentMethodId: newestCard.id, skipped: null };
+}
+
+/**
  * Retrieve a Checkout Session (used by the webhook to read its setup_intent).
  */
 async function retrieveCheckoutSession(sessionId) {
@@ -417,6 +501,7 @@ module.exports = {
   createSetupSession,
   payAllOpenInvoices,
   reactivateFromSetupIntent,
+  settleOpenBalanceNow,
   retrieveCheckoutSession,
   createPortalSession,
   retrieveSubscription,

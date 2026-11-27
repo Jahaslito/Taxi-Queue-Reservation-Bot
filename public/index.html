@@ -796,7 +796,10 @@
   <p id="billing-cta-note" style="text-align:center;font-size:13px;color:var(--muted);margin-bottom:24px;">
     Card required — you'll be charged $16 today. Cancel any time.
   </p>
-  <button class="btn btn-ghost" id="btn-billing-refresh" style="font-size:14px;margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:8px;">
+  <!-- Hidden by default. The paywall verifies access in the background on its own
+       (see runPaywallAutoRecovery); this manual escape hatch is only revealed once
+       every background attempt has failed. -->
+  <button class="btn btn-ghost" id="btn-billing-refresh" style="font-size:14px;margin-bottom:10px;display:none;align-items:center;justify-content:center;gap:8px;">
     <span>Already paid? Refresh status</span>
     <!-- Inline SVG refresh icon — the ↻ glyph renders as a hook in some device fonts -->
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;">

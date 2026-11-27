@@ -348,8 +348,35 @@ async function syncSubscriptionFromStripe(driver) {
   if (!driver.stripe_customer_id) return null;
 
   const subs = await stripeService.listSubscriptions(driver.stripe_customer_id);
-  const sub  = stripeService.pickRelevantSubscription(subs);
+  let sub    = stripeService.pickRelevantSubscription(subs);
   if (!sub) return null;
+
+  // Webhook-independent reactivation. The reactivate flow collects a card in
+  // setup-mode Checkout (card SAVED, not charged); the charge was deferred to the
+  // async checkout.session.completed webhook. When that webhook lagged or never
+  // arrived, the card was saved but the open invoice was never paid — the driver
+  // stayed past_due and stranded on the paywall ("card updated but not charged").
+  // This endpoint is exactly the path the paywall hits on return / re-focus /
+  // manual refresh, so settle the open balance HERE, synchronously, instead of
+  // waiting on the webhook. Best-effort: never let a settle failure break sync.
+  if (sub.status === 'past_due') {
+    try {
+      const settle = await stripeService.settleOpenBalanceNow({
+        customerId:     driver.stripe_customer_id,
+        subscriptionId: sub.id,
+      });
+      if (settle.settled) {
+        console.log(`[Billing Sync] Driver ${driver.id} past_due settled synchronously — ${settle.paidCount}/${settle.attempted} invoice(s) paid ($${(settle.amountPaid / 100).toFixed(2)}), status → ${settle.newStatus || 'unknown'}`);
+        if (settle.newStatus) sub = { ...sub, status: settle.newStatus };
+      } else if (settle.lastFailureReason) {
+        // New card declined too — record why for the Payment Required screen so
+        // the driver doesn't retry the same bad card blind.
+        await Driver.update(driver.id, { last_payment_error: settle.lastFailureReason });
+      }
+    } catch (err) {
+      console.error(`[Billing Sync] Driver ${driver.id} synchronous settle failed: ${err.message}`);
+    }
+  }
 
   const isLive = ['active', 'trialing'].includes(sub.status);
   await Driver.update(driver.id, {

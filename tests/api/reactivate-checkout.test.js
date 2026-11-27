@@ -31,6 +31,10 @@ jest.mock('../../src/services/stripeService', () => ({
   createSetupSession:       jest.fn().mockResolvedValue({ url: 'https://stripe.test/setup' }),
   createCheckoutSession:    jest.fn().mockResolvedValue({ url: 'https://stripe.test/checkout' }),
   createCustomer:           jest.fn().mockResolvedValue({ id: 'cus_new_test' }),
+  // Webhook-independent settle attempted by syncSubscriptionFromStripe on
+  // past_due. Default: no new card on file yet, so nothing settles and the
+  // driver is routed to setup-mode Checkout to add one.
+  settleOpenBalanceNow:     jest.fn().mockResolvedValue({ settled: false, newStatus: null, skipped: 'card_already_tried' }),
 }));
 
 const request    = require('supertest');
@@ -53,6 +57,7 @@ beforeAll(async () => {
 beforeEach(() => {
   jest.clearAllMocks();
   stripeService.pickRelevantSubscription.mockImplementation((subs = []) => subs[0] || null);
+  stripeService.settleOpenBalanceNow.mockResolvedValue({ settled: false, newStatus: null, skipped: 'card_already_tried' });
 });
 
 afterEach(async () => {
@@ -168,5 +173,97 @@ describe('POST /api/auth/driver/reactivate-checkout — routing by live Stripe s
     expect(stripeService.listSubscriptions).not.toHaveBeenCalled();
     expect(stripeService.createSetupSession).not.toHaveBeenCalled();
     expect(stripeService.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  test('past_due with a newly-added card → settled synchronously → let straight in (no new session)', async () => {
+    const driver = await createDriver({
+      stripe_customer_id:     'cus_settle',
+      stripe_subscription_id: 'sub_settle',
+      subscription_status:    'past_due',
+    });
+    stripeService.listSubscriptions.mockResolvedValue([sub('past_due', 'sub_settle')]);
+    // The driver already added a working card; the synchronous settle pays the
+    // open invoice and the subscription flips back to active — NO webhook needed.
+    stripeService.settleOpenBalanceNow.mockResolvedValue({
+      settled: true, paidCount: 1, attempted: 1, amountPaid: 1600, newStatus: 'active', skipped: null,
+    });
+
+    const res = await request(app).post(PATH).set('Cookie', driverCookie(driver.id));
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ already_subscribed: true, subscription_status: 'active' });
+    expect(stripeService.settleOpenBalanceNow).toHaveBeenCalledWith(
+      expect.objectContaining({ customerId: 'cus_settle', subscriptionId: 'sub_settle' }),
+    );
+    // No new Checkout of any kind — the driver is reactivated in place.
+    expect(stripeService.createSetupSession).not.toHaveBeenCalled();
+    expect(stripeService.createCheckoutSession).not.toHaveBeenCalled();
+
+    const row = await db('drivers').where({ id: driver.id }).first();
+    expect(row.subscription_status).toBe('active');
+    expect(row.is_active).toBe(true);
+    expect(row.card_required_by).toBeNull();
+    expect(row.last_payment_error).toBeNull();
+  });
+});
+
+// The permanent fix, proven end-to-end at the endpoint the paywall actually
+// calls on return / re-focus / manual refresh. A driver whose card update never
+// got a webhook must still be charged + reactivated the moment they come back.
+describe('POST /api/auth/driver/sync-subscription — webhook-independent settle', () => {
+  const SYNC = '/api/auth/driver/sync-subscription';
+
+  test('past_due + new card on file → settled synchronously → active, access restored', async () => {
+    const driver = await createDriver({
+      stripe_customer_id:     'cus_sync',
+      stripe_subscription_id: 'sub_sync',
+      subscription_status:    'past_due',
+      is_active:              false,
+      card_required_by:       new Date(),
+      last_payment_error:     'Visa •••• 4242: Your card was declined.',
+    });
+    stripeService.listSubscriptions.mockResolvedValue([sub('past_due', 'sub_sync')]);
+    stripeService.settleOpenBalanceNow.mockResolvedValue({
+      settled: true, paidCount: 1, attempted: 1, amountPaid: 1600, newStatus: 'active', skipped: null,
+    });
+
+    const res = await request(app).post(SYNC).set('Cookie', driverCookie(driver.id));
+
+    expect(res.status).toBe(200);
+    expect(res.body.subscription_status).toBe('active');
+    expect(stripeService.settleOpenBalanceNow).toHaveBeenCalledWith(
+      expect.objectContaining({ customerId: 'cus_sync', subscriptionId: 'sub_sync' }),
+    );
+
+    const row = await db('drivers').where({ id: driver.id }).first();
+    expect(row.subscription_status).toBe('active');
+    expect(row.is_active).toBe(true);
+    expect(row.card_required_by).toBeNull();
+    expect(row.last_payment_error).toBeNull();
+  });
+
+  test('past_due + the new card also declines → stays past_due, decline reason recorded', async () => {
+    const driver = await createDriver({
+      stripe_customer_id:     'cus_decline',
+      stripe_subscription_id: 'sub_decline',
+      subscription_status:    'past_due',
+      is_active:              false,
+      card_required_by:       new Date(),
+    });
+    stripeService.listSubscriptions.mockResolvedValue([sub('past_due', 'sub_decline')]);
+    stripeService.settleOpenBalanceNow.mockResolvedValue({
+      settled: false, paidCount: 0, attempted: 1, amountPaid: 0, newStatus: 'past_due',
+      lastFailureReason: 'Visa •••• 0002: Your card was declined.', skipped: null,
+    });
+
+    const res = await request(app).post(SYNC).set('Cookie', driverCookie(driver.id));
+
+    expect(res.status).toBe(200);
+    expect(res.body.subscription_status).toBe('past_due');
+
+    const row = await db('drivers').where({ id: driver.id }).first();
+    expect(row.subscription_status).toBe('past_due');
+    expect(row.is_active).toBe(false);
+    expect(row.last_payment_error).toBe('Visa •••• 0002: Your card was declined.');
   });
 });

@@ -77,7 +77,7 @@ function showPage(pageId) {
   if (pageId === 'page-meter-live') {
     // Lazy-load the embedded live meter only on first visit.
     const frame = document.getElementById('meter-live-frame');
-    if (frame && !frame.getAttribute('src')) frame.setAttribute('src', '/meter-standalone.html');
+    if (frame && !frame.getAttribute('src')) frame.setAttribute('src', '/meter-standalone.html?v=59');
   }
   if (pageId === 'page-monitor')      { if (typeof onMonitorPageShow   === 'function') onMonitorPageShow();   }
   if (pageId === 'page-watchlist')    { if (typeof onWatchlistPageShow === 'function') onWatchlistPageShow(); }

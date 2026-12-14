@@ -9,6 +9,7 @@
 // — so the confined 'insurance' role is 403'd and only super_admins reach here.
 
 const MeterTrip = require('../models/MeterTrip');
+const { reverseGeocode } = require('../services/geocodingService');
 
 // pg returns DECIMAL columns as strings; convert them back to numbers.
 const NUMERIC_FIELDS = [
@@ -66,4 +67,24 @@ async function years(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { list, years };
+// ─── Reverse geocode (Live Meter demo) ───────────────────────────────────────
+// Turns a lat/lng into a human address via the server-side geocoder (Mapbox
+// first, Nominatim fallback — the token stays on the server). Used by the admin
+// Live Meter so a presenter can show real pickup/drop-off addresses from the
+// device's GPS. Returns { address } (null when the geocoder has nothing).
+async function geocode(req, res, next) {
+  try {
+    const lat = parseFloat(req.query.lat);
+    const lng = parseFloat(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)
+      || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return res.status(400).json({ error: 'invalid_coords' });
+    }
+    const address = await reverseGeocode(lat, lng);
+    res.json({ address: address || null, lat, lng });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { list, years, geocode };

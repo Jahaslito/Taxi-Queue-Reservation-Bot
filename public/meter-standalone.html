@@ -32,7 +32,8 @@
       min-height: 100vh;
       display: flex;
       flex-direction: column;
-      max-width: 480px;
+      /* Admin Live Meter fills the full width of its iframe (not phone-confined). */
+      max-width: none;
       margin: 0 auto;
       position: relative;
       overflow-x: hidden;
@@ -393,6 +394,15 @@
     .meter-rates .full { grid-column: 1 / -1; }
     .meter-rates label { margin-bottom: 6px; }
 
+    /* ── Wide screens (admin Live Meter) — spread the grids across the full width.
+       Placed AFTER the base grid rules so it actually wins (media queries add no
+       specificity, so source order decides). ── */
+    @media (min-width: 720px) {
+      .view        { padding-left: 32px; padding-right: 32px; }
+      .meter-tiles { grid-template-columns: repeat(4, 1fr); }
+      .meter-rates { grid-template-columns: repeat(4, 1fr); }
+    }
+
     .meter-note {
       font-size: 12px; color: var(--muted2); line-height: 1.6;
       background: rgba(245,166,35,0.08); border: 1px solid rgba(245,166,35,0.25);
@@ -579,6 +589,11 @@
     <div class="sub" style="margin-top:4px;">San Diego · Taxicab fare</div>
   </div>
 
+  <!-- Live location (Live Meter demo — reverse-geocoded via the server's Mapbox) -->
+  <div id="m-geo" style="display:none;margin:0 0 14px;padding:11px 14px;border:1px solid var(--border);border-radius:14px;background:var(--card2);font-size:13px;color:var(--muted);line-height:1.4;">
+    <span id="m-geo-text">📍 Locating…</span>
+  </div>
+
   <!-- Total fare -->
   <div class="meter-fare-card">
     <div class="lbl">Total Fare (USD)</div>
@@ -722,16 +737,47 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="/js/driver/meter.controller.js?v=52"></script>
+  <script src="/js/driver/meter.controller.js?v=59"></script>
   <script>
     (function () {
       if (window.initMeter) window.initMeter();
       // Presentation default: start in Test Mode so the speed slider is ready and
-      // no GPS permission is needed to demo the distance/time switchover.
+      // the distance/time switchover can be demoed without GPS.
       try {
         var tt = document.getElementById('m-test-toggle');
         if (tt && !tt.checked) { tt.checked = true; tt.dispatchEvent(new Event('change')); }
       } catch (e) {}
+
+      // ── Live Meter location demo ──────────────────────────────────────────────
+      // Even in Test Mode (simulated speed), request real GPS on Start/End and show
+      // the reverse-geocoded address via the server's Mapbox geocoder
+      // (/api/admin/meter/geocode — admin-authenticated, token stays server-side).
+      // Presentation-only; it never touches the simulated fare.
+      var geoBox  = document.getElementById('m-geo');
+      var geoText = document.getElementById('m-geo-text');
+      function showGeo(msg) { if (geoBox && geoText) { geoBox.style.display = 'block'; geoText.textContent = msg; } }
+
+      function geocodeHere(label) {
+        if (!('geolocation' in navigator)) { showGeo('📍 Location is not available on this device.'); return; }
+        showGeo('📍 ' + label + ': locating…');
+        navigator.geolocation.getCurrentPosition(function (pos) {
+          var lat = pos.coords.latitude, lng = pos.coords.longitude;
+          showGeo('📍 ' + label + ': looking up address…');
+          fetch('/api/admin/meter/geocode?lat=' + encodeURIComponent(lat) + '&lng=' + encodeURIComponent(lng), { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              showGeo('📍 ' + label + ': ' + (d && d.address ? d.address : (lat.toFixed(5) + ', ' + lng.toFixed(5))));
+            })
+            .catch(function () { showGeo('📍 ' + label + ': ' + lat.toFixed(5) + ', ' + lng.toFixed(5)); });
+        }, function (err) {
+          showGeo('📍 Location ' + (err && err.code === 1 ? 'permission was denied.' : 'is unavailable.'));
+        }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+      }
+
+      var startBtn = document.getElementById('m-btn-start');
+      var endBtn   = document.getElementById('m-btn-end');
+      if (startBtn) startBtn.addEventListener('click', function () { geocodeHere('Pickup'); });
+      if (endBtn)   endBtn.addEventListener('click', function () { geocodeHere('Drop-off'); });
     })();
   </script>
 </body>

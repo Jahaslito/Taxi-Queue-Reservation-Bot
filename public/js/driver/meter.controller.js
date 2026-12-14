@@ -90,6 +90,8 @@
     _lastTick: 0,
     _watchId: null,
     _wakeLock: null,       // Screen Wake Lock sentinel (keeps the screen on mid-trip)
+    _hiddenAt: 0,          // when the tab was backgrounded mid-ride (0 = visible)
+    _hiddenWaiting: false, // were we below the switchover speed when backgrounded?
     _gpsState: 'off',      // off | acquiring | live | denied | unsupported | insecure
     _locGranted: false,    // has location permission been granted this session?
     _onLocGranted: null,   // callback to run once permission is granted
@@ -146,11 +148,17 @@
   function tick() {
     if (meter.status !== 'recording') return;
 
+    // While the tab is backgrounded, suspend accrual entirely (any throttled
+    // ticks the browser still fires would otherwise double-count the gap). We
+    // leave _lastTick frozen so the visibilitychange handler can credit the
+    // whole elapsed span once, from real timestamps, when the driver returns.
+    if (document.hidden) return;
+
     const now = Date.now();
     let dt = (now - meter._lastTick) / 1000; // seconds
     meter._lastTick = now;
     if (!(dt > 0)) return;
-    if (dt > 10) dt = 10; // guard against tab-sleep producing a huge jump
+    if (dt > 10) dt = 10; // guard against a throttle gap with no visibility event
 
     let speed, dist;
     if (meter.testMode) {
@@ -992,10 +1000,37 @@
     if (wired) return;
     wired = true;
 
-    // Re-acquire the wake lock when the driver returns to the app mid-ride
-    // (the browser auto-releases it whenever the tab is backgrounded).
+    // Keep the fare clock honest across a backgrounded tab. The screen Wake Lock
+    // (acquireWakeLock) stops the screen sleeping while the meter is in front,
+    // but the OS still suspends timers whenever the driver switches apps or the
+    // phone locks. So we book the gap from real timestamps instead of trusting
+    // the (throttled) 1-second interval:
+    //   • going hidden  → remember when, and whether we were below the switchover
+    //                     speed (i.e. in waiting mode) at that instant.
+    //   • coming back    → a cab that was WAITING when backgrounded is credited the
+    //                     full elapsed time (a hardware meter never pauses). A cab
+    //                     that was MOVING is NOT credited time here — the distance
+    //                     it covered is picked up by the next GPS fix from the
+    //                     pre-gap anchor, so billing it as time too would double up.
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && meter.status === 'recording') acquireWakeLock();
+      if (document.visibilityState === 'hidden') {
+        if (meter.status === 'recording') {
+          meter._hiddenAt      = Date.now();
+          meter._hiddenWaiting = meter.speedMph < switchoverMph();
+        }
+        return;
+      }
+      // visible
+      if (meter.status !== 'recording') { meter._hiddenAt = 0; return; }
+      acquireWakeLock();
+      if (meter._hiddenAt) {
+        const gap = (Date.now() - meter._lastTick) / 1000; // true elapsed since last booked tick
+        if (gap > 0 && meter._hiddenWaiting) meter.waitingSec += gap;
+        meter._lastTick = Date.now();   // don't let the resuming tick re-count the gap
+        meter._hiddenAt = 0;
+        persist();
+        render();
+      }
     });
 
     $('m-btn-start')  && $('m-btn-start').addEventListener('click', startMeter);

@@ -342,6 +342,17 @@ router.get(
 );
 router.get('/meter/trips/years', adminMeterController.years);
 
+// Reverse-geocode a coordinate for the Live Meter demo (Mapbox via the server).
+router.get(
+  '/meter/geocode',
+  [
+    query('lat').exists().isFloat({ min: -90,  max: 90  }),
+    query('lng').exists().isFloat({ min: -180, max: 180 }),
+  ],
+  validate,
+  adminMeterController.geocode,
+);
+
 // ─── Insurance module (Phase 1 — reporting) ────────────────────────────────────
 // All read-only except the audited DL reveals. DL numbers are masked in every
 // list response; a reveal writes an insurance_access_log row.

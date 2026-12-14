@@ -553,6 +553,12 @@
     <button class="nav-link" data-page="page-messages">
       <span class="icon">📣</span><span>Messages</span>
     </button>
+    <button class="nav-link" data-page="page-meter">
+      <span class="icon">🚕</span><span>Taxi Meter</span>
+    </button>
+    <button class="nav-link" data-page="page-meter-live">
+      <span class="icon">🖥️</span><span>Live Meter</span>
+    </button>
   </div>
   <div class="nav-group">
     <div class="nav-group-label">Automation</div>
@@ -775,6 +781,103 @@
         <span id="logs-page-label" style="font-size:13px;color:var(--muted2);white-space:nowrap;min-width:80px;text-align:center;"></span>
         <button class="btn btn-ghost btn-sm" id="logs-next" disabled>Next →</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ══════════ TAXI METER PAGE ══════════ -->
+  <div class="page" id="page-meter">
+    <div class="page-header">
+      <h1>🚕 Taxi Meter Trips</h1>
+      <p>Completed meter rides across all drivers</p>
+    </div>
+
+    <div class="filter-bar">
+      <input class="search-input" id="meter-search" placeholder="Driver, taxi # or address…" />
+      <select class="search-input" id="meter-month" style="max-width:170px;">
+        <option value="">All months</option>
+        <option value="1">January</option>
+        <option value="2">February</option>
+        <option value="3">March</option>
+        <option value="4">April</option>
+        <option value="5">May</option>
+        <option value="6">June</option>
+        <option value="7">July</option>
+        <option value="8">August</option>
+        <option value="9">September</option>
+        <option value="10">October</option>
+        <option value="11">November</option>
+        <option value="12">December</option>
+      </select>
+      <select class="search-input" id="meter-year" style="max-width:150px;">
+        <option value="">All years</option>
+      </select>
+      <button class="btn btn-ghost btn-sm" id="btn-filter-meter">Filter</button>
+    </div>
+
+    <!-- Aggregate totals for the active filter -->
+    <div class="stats-grid" id="meter-summary" style="display:none;">
+      <div class="stat-card teal">
+        <div class="stat-label">Trips</div>
+        <div class="stat-value" id="meter-sum-trips">0</div>
+        <div class="stat-sub">for this filter</div>
+      </div>
+      <div class="stat-card green">
+        <div class="stat-label">Revenue</div>
+        <div class="stat-value" id="meter-sum-revenue">$0.00</div>
+        <div class="stat-sub">sum of fares</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Distance</div>
+        <div class="stat-value" id="meter-sum-miles">0.0</div>
+        <div class="stat-sub" id="meter-sum-miles-sub">miles billed</div>
+      </div>
+      <div class="stat-card amber">
+        <div class="stat-label">Waiting Time</div>
+        <div class="stat-value" id="meter-sum-waiting">0m</div>
+        <div class="stat-sub">total across trips</div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Ended (PT)</th>
+          <th>Driver</th>
+          <th>Route</th>
+          <th>Distance</th>
+          <th>Waiting</th>
+          <th>Duration</th>
+          <th style="text-align:right;">Fare</th>
+        </tr></thead>
+        <tbody id="meter-table-body">
+          <tr><td colspan="7" style="text-align:center;color:var(--muted2);padding:24px;">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination bar -->
+    <div id="meter-pagination" style="display:none; align-items:center; justify-content:space-between;
+         padding:14px 24px 20px; gap:12px; flex-wrap:wrap;">
+      <span id="meter-page-info" style="font-size:13px;color:var(--muted2);"></span>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="btn btn-ghost btn-sm" id="meter-prev" disabled>← Prev</button>
+        <span id="meter-page-label" style="font-size:13px;color:var(--muted2);white-space:nowrap;min-width:80px;text-align:center;"></span>
+        <button class="btn btn-ghost btn-sm" id="meter-next" disabled>Next →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════ LIVE METER PAGE ══════════ -->
+  <div class="page" id="page-meter-live">
+    <div class="page-header">
+      <h1>🖥️ Live Meter</h1>
+      <p>The driver's Taxi Meter, running live — for demos and presentations. It opens in <strong>Test Mode</strong> so you can drag the speed slider to show the distance-vs-time switchover without GPS; toggle Test Mode off to use real GPS.</p>
+    </div>
+    <div style="display:flex;justify-content:center;padding:0 20px 28px;">
+      <iframe id="meter-live-frame" title="Taxi Meter"
+        style="width:100%;max-width:430px;height:calc(100vh - 220px);min-height:620px;
+               border:1px solid var(--border);border-radius:28px;background:#0a0e1a;
+               box-shadow:0 12px 44px rgba(0,0,0,0.45);"></iframe>
     </div>
   </div>
 
@@ -1826,6 +1929,7 @@
 <script src="/js/admin/scheduledDrivers.controller.js"></script>
 <script src="/js/admin/drivers.controller.js"></script>
 <script src="/js/admin/logs.controller.js"></script>
+<script src="/js/admin/meterTrips.controller.js"></script>
 <script src="/js/admin/overview.controller.js"></script>
 <script src="/js/admin/watchlist.controller.js"></script>
 <script src="/js/admin/monitor.controller.js"></script>

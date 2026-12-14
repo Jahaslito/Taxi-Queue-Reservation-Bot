@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Taxi Meter</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+    <style>
+    :root {
+      --navy:   #060F2A;
+      --navy2:  #0D1B45;
+      --navy3:  #162255;
+      --teal:   #00C2D4;
+      --amber:  #F5A623;
+      --green:  #27C083;
+      --red:    #F05A5B;
+      --white:  #F0F4FF;
+      --muted:  #7A8AB5;
+      --muted2: #8A94B8;
+      --card:   rgba(255,255,255,0.04);
+      --card2:  rgba(255,255,255,0.08);
+      --border: rgba(255,255,255,0.08);
+      --text:   #F0F4FF;
+      --accent: #00C2D4;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'DM Sans', sans-serif;
+      background: var(--navy);
+      color: var(--white);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      max-width: 480px;
+      margin: 0 auto;
+      position: relative;
+      overflow-x: hidden;
+    }
+
+    /* Background glow */
+    body::before {
+      content: '';
+      position: fixed;
+      top: -120px; left: 50%;
+      transform: translateX(-50%);
+      width: 500px; height: 500px;
+      background: radial-gradient(circle, rgba(0,194,212,0.12) 0%, transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ── Views ── */
+    .view { display: none; flex-direction: column; min-height: 100vh; padding: 0 20px 40px; position: relative; z-index: 1; }
+    .view.active { display: flex; }
+
+    /* Boot splash — shown until the profile fetch resolves and the boot script
+       routes to the correct view. Prevents a flash of the login screen during
+       post-Stripe redirects, page reloads, etc. */
+    #view-splash { align-items: center; justify-content: center; padding: 0; }
+    .splash-gauge { position: relative; width: 88px; height: 88px; display: grid; place-items: center; }
+    .splash-gauge svg { width: 88px; height: 88px; }
+    .splash-gauge .track { stroke: rgba(255,255,255,0.08); }
+    .splash-gauge .ticks { stroke: var(--amber); opacity: 0.55; }
+    .splash-gauge .hub { fill: var(--amber); }
+    .splash-gauge .arc {
+      stroke: var(--teal);
+      filter: drop-shadow(0 0 5px var(--teal));
+      transform-box: fill-box; transform-origin: center;
+      animation: spin 1.15s cubic-bezier(0.6, 0.15, 0.4, 0.85) infinite;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .splash-gauge .arc { animation: none; }
+    }
+
+    /* ── Header ── */
+    .app-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 20px 20px 0;
+      position: relative; z-index: 1;
+    }
+    .logo { display: flex; align-items: center; gap: 10px; }
+    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.6;transform:scale(1.3)} }
+    .logo-text { font-family: 'DM Sans', sans-serif; font-size: 16px; font-weight: 700; letter-spacing: 0.02em; }
+    .logo-text span { color: var(--teal); }
+
+    .menu-btn {
+      background: none; border: none; color: var(--muted); cursor: pointer;
+      font-size: 22px; padding: 4px; display: none;
+    }
+    .menu-btn.visible { display: block; }
+
+    /* ── Notification bell + in-app messages ── */
+    .header-actions { display: flex; align-items: center; gap: 6px; }
+    .notif-bell {
+      position: relative; background: none; border: none; color: var(--muted);
+      cursor: pointer; font-size: 20px; padding: 4px 6px; line-height: 1;
+    }
+    .notif-bell:hover { color: var(--white); }
+    .notif-badge {
+      position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px;
+      padding: 0 4px; border-radius: 8px; background: var(--red); color: #fff;
+      font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+    }
+
+    /* Sticky banner for the newest unread message — stays until ✕'d. */
+    .msg-banner {
+      display: none; position: fixed; top: 64px; left: 0; right: 0;
+      margin: 0 auto; width: calc(100% - 24px); max-width: 456px; z-index: 60;
+      background: var(--navy2); border: 1px solid var(--teal); border-radius: 14px;
+      padding: 12px 14px; gap: 10px; align-items: flex-start;
+      box-shadow: 0 14px 34px rgba(0,0,0,0.5);
+    }
+    .msg-banner.show { display: flex; }
+    .msg-banner .icon { font-size: 18px; line-height: 1.3; }
+    .msg-banner .content { flex: 1; min-width: 0; cursor: pointer; }
+    .msg-banner .title { font-weight: 700; font-size: 14px; margin-bottom: 2px; }
+    .msg-banner .body {
+      font-size: 13px; color: var(--muted2); overflow: hidden;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    }
+    .msg-banner .close {
+      background: none; border: none; color: var(--muted); font-size: 18px;
+      cursor: pointer; padding: 0 2px; line-height: 1; flex-shrink: 0;
+    }
+
+    /* Inbox overlay */
+    .msg-inbox-overlay {
+      display: none; position: fixed; inset: 0; z-index: 80;
+      background: rgba(0,0,0,0.55);
+    }
+    .msg-inbox-overlay.show { display: block; }
+    .msg-inbox-panel {
+      position: absolute; top: 0; left: 0; right: 0; margin: 0 auto;
+      width: 100%; max-width: 480px; max-height: 82vh;
+      background: var(--navy); border-bottom: 1px solid var(--border);
+      border-radius: 0 0 18px 18px; display: flex; flex-direction: column;
+    }
+    .msg-inbox-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 18px; border-bottom: 1px solid var(--border);
+    }
+    .msg-inbox-head .h { font-weight: 700; font-size: 16px; }
+    .msg-inbox-allread {
+      background: none; border: none; color: var(--teal); font-size: 13px;
+      font-weight: 600; cursor: pointer; padding: 2px 4px;
+    }
+    .msg-inbox-close {
+      background: none; border: none; color: var(--muted); font-size: 18px;
+      cursor: pointer; padding: 2px 6px;
+    }
+    .msg-inbox-list { overflow-y: auto; padding: 8px; }
+    .msg-item {
+      padding: 12px 14px; border-radius: 12px; margin-bottom: 8px;
+      background: var(--navy2); border: 1px solid var(--border); cursor: pointer;
+    }
+    .msg-item.unread { border-color: var(--teal); }
+    .msg-item .row { display: flex; align-items: center; gap: 8px; }
+    .msg-item .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--teal); flex-shrink: 0; }
+    .msg-item .title { font-weight: 700; font-size: 14px; flex: 1; min-width: 0; }
+    .msg-item .time { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+    .msg-item .body { font-size: 13px; color: var(--muted2); margin-top: 5px; white-space: pre-wrap; }
+    .msg-empty { text-align: center; color: var(--muted2); padding: 36px 16px; }
+
+    /* ── Welcome hero ── */
+    .hero {
+      padding: 60px 0 40px;
+      text-align: center;
+    }
+    .hero-icon {
+      width: 140px; height: 140px; border-radius: 28px;
+      display: block; margin: 0 auto 24px;
+      object-fit: contain;
+      box-shadow: 0 16px 40px rgba(0,0,0,0.3);
+    }
+    .hero h1 { font-family: 'DM Sans', sans-serif; font-size: 28px; font-weight: 800; line-height: 1.2; margin-bottom: 12px; }
+    .hero p { color: var(--muted); font-size: 15px; line-height: 1.6; max-width: 300px; margin: 0 auto; }
+
+    /* ── Forms ── */
+    .form-section { flex: 1; padding-top: 8px; }
+    .form-group { margin-bottom: 16px; }
+    label { display: block; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+    /* Text-like inputs. Excludes checkbox/radio so the browser's native
+       checkmark + dot still render — without this exclusion the global
+       -webkit-appearance:none below blanks them out, leaving an empty box
+       even when checked (the 2026-06-11 SMS opt-in bug). Add new
+       non-text input types to the :not list as they appear. */
+    input:not([type="checkbox"]):not([type="radio"]), select {
+      width: 100%;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      color: var(--white);
+      font-family: 'DM Sans', sans-serif;
+      font-size: 16px;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+      -webkit-appearance: none;
+    }
+    input:not([type="checkbox"]):not([type="radio"]):focus, select:focus {
+      border-color: var(--teal);
+      box-shadow: 0 0 0 3px rgba(0,194,212,0.15);
+    }
+    input::placeholder { color: rgba(255,255,255,0.25); }
+    select option { background: var(--navy2); }
+
+    .form-divider {
+      display: flex; align-items: center; gap: 12px;
+      margin: 20px 0; color: var(--muted); font-size: 13px;
+    }
+    .form-divider::before, .form-divider::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+
+    .section-label {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--teal); margin-bottom: 16px; margin-top: 8px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .section-label::after { content:''; flex:1; height:1px; background: rgba(0,194,212,0.2); }
+
+    /* ── Buttons ── */
+    .btn {
+      width: 100%; padding: 16px; border-radius: 14px; border: none;
+      font-family: 'DM Sans', sans-serif; font-size: 16px; font-weight: 600;
+      cursor: pointer; transition: all 0.2s; letter-spacing: 0.01em;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--teal), #006FD6);
+      color: #fff;
+      box-shadow: 0 8px 24px rgba(0,194,212,0.3);
+    }
+    .btn-primary:hover { opacity: 0.9; transform: translateY(-1px); }
+    .btn-primary:active { transform: translateY(0); }
+    .btn-ghost {
+      background: var(--card); border: 1px solid var(--border);
+      color: var(--white);
+    }
+    .btn-ghost:hover { border-color: rgba(255,255,255,0.2); }
+    .btn-danger { background: rgba(240,90,91,0.15); border: 1px solid rgba(240,90,91,0.3); color: var(--red); }
+    .btn + .btn { margin-top: 10px; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* ── Dashboard ── */
+    .dash-greeting { padding: 28px 0 20px; }
+    .dash-greeting .sub { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+    .dash-greeting h2 { font-family: 'DM Sans', sans-serif; font-size: 24px; font-weight: 700; }
+
+    .status-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 20px;
+      margin-bottom: 14px;
+      position: relative;
+      overflow: hidden;
+    }
+    .status-card::before {
+      content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+      background: linear-gradient(90deg, var(--teal), #006FD6);
+    }
+    .status-card .card-label { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+    .status-card .card-main { font-family: 'DM Sans', sans-serif; font-size: 22px; font-weight: 700; }
+    .status-card .card-sub { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+    .status-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 600;
+    }
+    .badge-success { background: rgba(39,192,131,0.15); color: var(--green); }
+    .badge-failed  { background: rgba(240,90,91,0.15);  color: var(--red); }
+    .badge-pending { background: rgba(245,166,35,0.15); color: var(--amber); }
+    .badge-dot { width:6px; height:6px; border-radius:50%; background:currentColor; }
+
+    .stats-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .stat-mini {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 16px;
+      text-align: center;
+    }
+    .stat-mini .val { font-family: 'DM Sans', sans-serif; font-size: 26px; font-weight: 700; color: var(--teal); }
+    .stat-mini .lbl { font-size: 11px; color: var(--muted); margin-top: 4px; text-transform: uppercase; letter-spacing: 0.06em; }
+
+    /* ── Schedule time picker ── */
+    .time-picker-wrap { position: relative; }
+    .time-display {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px 16px;
+      display: flex; align-items: center; justify-content: space-between;
+      cursor: pointer; transition: border-color 0.2s;
+    }
+    .time-display:hover { border-color: var(--teal); }
+    .time-display .time-val { font-family: 'DM Sans', sans-serif; font-size: 20px; font-weight: 700; color: var(--teal); }
+    .time-display .time-label { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .time-display .chevron { color: var(--muted); font-size: 18px; }
+
+    /* ── Logs list ── */
+    .logs-list { margin-top: 8px; }
+    .log-item {
+      display: flex; align-items: center; gap: 12px;
+      padding: 14px 0; border-bottom: 1px solid var(--border);
+    }
+    .log-item:last-child { border-bottom: none; }
+    .log-icon {
+      width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; font-size: 16px;
+    }
+    .log-icon.success { background: rgba(39,192,131,0.15); }
+    .log-icon.failed  { background: rgba(240,90,91,0.15); }
+    .log-icon.pending { background: rgba(245,166,35,0.15); }
+    .log-details { flex: 1; min-width: 0; }
+    .log-details .log-date { font-size: 13px; font-weight: 500; }
+    .log-details .log-meta { font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .log-pos { font-family: 'DM Sans', sans-serif; font-size: 18px; font-weight: 700; color: var(--teal); }
+
+    /* ── Nav bar ── */
+    .nav-bar {
+      position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
+      width: 100%; max-width: 480px;
+      background: rgba(6,15,42,0.95);
+      backdrop-filter: blur(20px);
+      border-top: 1px solid var(--border);
+      display: flex; padding: 10px 0 env(safe-area-inset-bottom, 10px);
+      z-index: 100;
+    }
+    .nav-item {
+      flex: 1; display: flex; flex-direction: column; align-items: center;
+      gap: 4px; cursor: pointer; padding: 6px;
+      color: var(--muted); font-size: 10px; font-weight: 600;
+      letter-spacing: 0.04em; text-transform: uppercase;
+      transition: color 0.2s; border: none; background: none;
+    }
+    .nav-item .nav-icon { font-size: 22px; line-height: 1; }
+    .nav-item.active { color: var(--teal); }
+
+    /* Padding for nav bar */
+    .with-nav { padding-bottom: 90px; }
+
+    /* ── Taxi Meter ── */
+    .meter-fare-card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 20px; padding: 24px 20px; margin-bottom: 14px;
+      text-align: center; position: relative; overflow: hidden;
+    }
+    .meter-fare-card::before {
+      content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+      background: linear-gradient(90deg, var(--teal), #006FD6);
+    }
+    .meter-fare-card .lbl {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.14em;
+      text-transform: uppercase; color: var(--muted);
+    }
+    .meter-fare-card .amount {
+      font-family: 'DM Sans', sans-serif; font-size: 52px; font-weight: 800;
+      color: var(--teal); line-height: 1.1; margin: 6px 0 10px; letter-spacing: -0.02em;
+    }
+    .meter-fare-card .breakdown {
+      font-size: 12px; color: var(--muted2); line-height: 1.7;
+    }
+    .meter-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .meter-tile {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 14px 16px;
+    }
+    .meter-tile .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    .meter-tile .v { font-family: 'DM Sans', sans-serif; font-size: 24px; font-weight: 700; color: var(--white); margin-top: 4px; }
+    .meter-tile .v.teal { color: var(--teal); }
+
+    .meter-telemetry {
+      display: flex; justify-content: space-around; gap: 8px;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 12px; margin-bottom: 16px; text-align: center;
+    }
+    .meter-telemetry .t-k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    .meter-telemetry .t-v { font-size: 15px; font-weight: 700; margin-top: 3px; }
+
+    .meter-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .meter-controls .btn { margin-top: 0; padding: 15px; font-size: 15px; }
+    .meter-controls .span2 { grid-column: 1 / -1; }
+
+    .btn-airport {
+      width: 100%; padding: 13px; border-radius: 12px; cursor: pointer;
+      background: var(--card); border: 1px dashed var(--border); color: var(--muted2);
+      font-family: 'DM Sans', sans-serif; font-size: 14px; font-weight: 600;
+      margin-bottom: 16px; transition: all 0.2s;
+    }
+    .btn-airport:hover:not(:disabled) { border-color: var(--teal); color: var(--white); }
+    .btn-airport.active { background: rgba(0,194,212,0.12); border: 1px solid var(--teal); color: var(--teal); }
+    .btn-airport:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .meter-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-bottom: 8px; }
+    .meter-rates .full { grid-column: 1 / -1; }
+    .meter-rates label { margin-bottom: 6px; }
+
+    .meter-note {
+      font-size: 12px; color: var(--muted2); line-height: 1.6;
+      background: rgba(245,166,35,0.08); border: 1px solid rgba(245,166,35,0.25);
+      border-radius: 12px; padding: 12px 14px; margin: 16px 0;
+    }
+    .meter-note strong { color: var(--amber); }
+
+    .test-toggle-row {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 12px 0;
+    }
+    .test-toggle-row .tt-label { font-size: 14px; font-weight: 600; }
+    .test-toggle-row .tt-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .meter-test-panel {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px; margin-bottom: 8px;
+    }
+    .meter-test-panel input[type="range"] { width: 100%; accent-color: var(--teal); }
+    .meter-test-panel .range-head { display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .meter-test-panel .range-head .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    .meter-test-panel .range-head .val { font-size: 16px; font-weight: 700; color: var(--teal); }
+
+    /* Trip history */
+    .trip-card { border: 1px solid var(--border); border-radius: 14px; margin-bottom: 10px; overflow: hidden; background: var(--card); }
+    .trip-head {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 14px 16px; background: none; border: none; cursor: pointer; color: var(--white);
+      font-family: 'DM Sans', sans-serif; text-align: left;
+    }
+    .trip-head:hover { background: var(--card2); }
+    .trip-when { font-size: 13px; font-weight: 600; }
+    .trip-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .trip-total { font-family: 'DM Sans', sans-serif; font-size: 20px; font-weight: 800; color: var(--teal); flex-shrink: 0; }
+    .trip-badge {
+      display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+      padding: 2px 7px; border-radius: 10px; margin-left: 6px; vertical-align: middle;
+    }
+    .trip-badge.test { background: rgba(245,166,35,0.18); color: var(--amber); }
+    .trip-badge.pending { background: rgba(122,138,181,0.18); color: var(--muted); }
+    .trip-detail { padding: 6px 16px 16px; border-top: 1px solid var(--border); }
+    .trip-section {
+      font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+      color: var(--teal); margin: 14px 0 6px;
+    }
+    .trip-row { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; font-size: 13px; }
+    .trip-row > span:first-child { color: var(--muted2); }
+    .trip-row > span:last-child { text-align: right; }
+    .trip-row.total { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); font-weight: 800; font-size: 15px; }
+    .trip-row.total > span:first-child { color: var(--white); }
+    .trip-row.total > span:last-child { color: var(--teal); }
+
+    /* Toggle switch */
+    .switch span::after {
+      content: ''; position: absolute; top: 3px; left: 3px;
+      width: 20px; height: 20px; border-radius: 50%; background: var(--muted);
+      transition: transform 0.2s, background 0.2s;
+    }
+    .switch input:checked + span { background: rgba(0,194,212,0.25); border-color: var(--teal); }
+    .switch input:checked + span::after { transform: translateX(20px); background: var(--teal); }
+
+    /* ── Toast ── */
+    .toast {
+      position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%) translateY(20px);
+      background: var(--navy3); border: 1px solid var(--border); border-radius: 14px;
+      padding: 12px 20px; font-size: 14px; font-weight: 500; z-index: 999;
+      opacity: 0; transition: all 0.3s; white-space: nowrap;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast.success { border-color: rgba(39,192,131,0.4); color: var(--green); }
+    .toast.error   { border-color: rgba(240,90,91,0.4); color: var(--red); }
+
+    /* ── Misc ── */
+    .mt-auto { margin-top: auto; }
+    .mt-4 { margin-top: 16px; }
+    .mt-8 { margin-top: 32px; }
+    .text-link { color: var(--teal); cursor: pointer; background: none; border: none; font-size: 14px; }
+    .text-center { text-align: center; }
+    .spinner {
+      display: inline-block; width: 16px; height: 16px;
+      border: 2px solid rgba(255,255,255,0.3); border-top-color: white;
+      border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .error-msg { color: var(--red); font-size: 13px; margin-top: 8px; }
+    .success-msg { color: var(--green); font-size: 13px; margin-bottom: 12px; }
+    .btn-link { background: none; border: none; color: var(--muted); font-size: 13px; cursor: pointer; padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+    .btn-link:hover { color: var(--text); }
+    .info-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+    .info-row:last-child { border-bottom: none; }
+    .info-row .lbl { color: var(--muted); }
+    .info-row .val { font-weight: 500; }
+    .big-time { font-family: 'DM Sans', sans-serif; font-size: 48px; font-weight: 800; color: var(--teal); text-align: center; margin: 16px 0; }
+    .day-picker { display: flex; gap: 8px; margin-top: 4px; }
+    .day-btn {
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted); font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: all .15s;
+    }
+    .day-btn.active {
+      background: var(--teal);
+      border-color: var(--teal);
+      color: #fff;
+    }
+
+    /* ── Modal overlay (shared) ── */
+    .modal-overlay {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0,0,0,0.7); z-index: 900;
+      align-items: center; justify-content: center;
+    }
+    .modal-overlay.open { display: flex; }
+    .modal {
+      background: var(--navy2); border: 1px solid var(--border);
+      border-radius: 20px; padding: 28px; width: 100%; max-width: 480px;
+      max-height: 90vh; overflow-y: auto;
+    }
+    .modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
+
+    /* ── Per-day schedule rows ── */
+    .day-sched-row {
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 0; border-bottom: 1px solid var(--border);
+    }
+    .day-sched-row:last-child { border-bottom: none; }
+    .day-sched-toggle {
+      width: 40px; height: 22px; border-radius: 11px;
+      background: var(--card2); border: 1px solid var(--border);
+      cursor: pointer; position: relative; flex-shrink: 0; transition: background .2s;
+    }
+    .day-sched-toggle.on { background: var(--accent); border-color: var(--accent); }
+    .day-sched-toggle::after {
+      content: ''; position: absolute; top: 2px; left: 2px;
+      width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .2s;
+    }
+    .day-sched-toggle.on::after { left: 20px; }
+    .day-sched-name { width: 90px; font-size: 14px; font-weight: 600; color: var(--text); }
+    .day-sched-time {
+      flex: 1; padding: 6px 10px; border-radius: 8px;
+      background: var(--card2); border: 1px solid var(--border);
+      color: var(--text); font-size: 14px;
+    }
+    .day-sched-time:disabled { opacity: 0.35; }
+  </style>
+  <style> body { margin: 0; } </style>
+</head>
+<body>
+  <!-- Minimal globals the controller expects (no backend here — presentation/demo). -->
+  <script>
+    window.esc = function (s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
+      });
+    };
+    window.showToast = function (msg, type, ms) {
+      var t = document.getElementById('toast'); if (!t) return;
+      t.textContent = msg; t.className = 'toast show' + (type ? ' ' + type : '');
+      clearTimeout(window.__tt); window.__tt = setTimeout(function () { t.className = 'toast'; }, ms || 3000);
+    };
+    // No server → return null so the controller uses its offline/local paths and
+    // never calls driver-only API routes (which would 401 under the admin origin).
+    window.api = async function () { return null; };
+  </script>
+
+  <div class="view with-nav active" id="view-meter">
+  <header class="app-header">
+    <div class="logo">
+      <div class="logo-text">SAN <span>Queue</span> · Meter</div>
+    </div>
+    <div class="header-actions">
+      <span id="m-gps" style="font-size:12px;font-weight:600;color:var(--muted);">—</span>
+    </div>
+  </header>
+
+  <div class="dash-greeting" style="padding:18px 0 8px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      <h2 style="font-size:22px;">Taxi Meter</h2>
+      <span class="status-badge badge-pending" id="m-status-pill">
+        <span class="badge-dot"></span><span id="m-status">Ready</span>
+      </span>
+    </div>
+    <div class="sub" style="margin-top:4px;">San Diego · Taxicab fare</div>
+  </div>
+
+  <!-- Total fare -->
+  <div class="meter-fare-card">
+    <div class="lbl">Total Fare (USD)</div>
+    <div class="amount" id="m-total">$0.00</div>
+    <div class="breakdown" id="m-breakdown">Press Start to drop the flag.</div>
+  </div>
+
+  <!-- Distance / Waiting / Fees / Status tiles -->
+  <div class="meter-tiles">
+    <div class="meter-tile"><div class="k">Distance (mi)</div><div class="v teal" id="m-distance">0.00</div></div>
+    <div class="meter-tile"><div class="k">Waiting time (min)</div><div class="v teal" id="m-waiting">0.0</div></div>
+    <div class="meter-tile"><div class="k">Additional fees</div><div class="v" id="m-fees">$0.00</div></div>
+    <div class="meter-tile"><div class="k">Speed (mph)</div><div class="v" id="m-speed">0</div></div>
+  </div>
+
+  <!-- Live switchover telemetry -->
+  <div class="meter-telemetry">
+    <div><div class="t-k">Switchover</div><div class="t-v" id="m-switchover">—</div></div>
+    <div><div class="t-k">Now billing</div><div class="t-v" id="m-mode">—</div></div>
+  </div>
+
+  <!-- Controls -->
+  <div class="meter-controls">
+    <button class="btn btn-primary" id="m-btn-start">Start Meter</button>
+    <button class="btn btn-ghost" id="m-btn-pause" disabled>Pause</button>
+    <button class="btn btn-danger span2" id="m-btn-end" disabled>End Ride</button>
+    <button class="btn btn-ghost span2" id="m-btn-reset" style="display:none;">New Ride (Reset)</button>
+  </div>
+
+  <!-- Airport Access Fee (§2.2(b)) -->
+  <button class="btn-airport" id="m-btn-airport" disabled>Add Airport Access Fee</button>
+
+  <!-- Trip history -->
+  <button class="btn btn-ghost" id="m-btn-history" style="margin-bottom:16px;">📋 Trip History</button>
+
+  <!-- Rates -->
+  <div class="section-label">Rates of fare</div>
+  <div class="meter-rates">
+    <div>
+      <label for="m-base">Base / flag ($)</label>
+      <input type="number" id="m-base" inputmode="decimal" min="0" max="4.00" step="0.10" value="4.00" />
+    </div>
+    <div>
+      <label for="m-permile">Per mile ($)</label>
+      <input type="number" id="m-permile" inputmode="decimal" min="0" max="4.30" step="0.10" value="4.30" />
+    </div>
+    <div>
+      <label for="m-perhour">Per hour / waiting ($)</label>
+      <input type="number" id="m-perhour" inputmode="decimal" min="0" max="34.00" step="0.50" value="34.00" />
+    </div>
+    <div>
+      <label for="m-airport-fee">Airport fee ($)</label>
+      <input type="number" id="m-airport-fee" inputmode="decimal" min="0" max="2.98" step="0.01" value="2.98" />
+    </div>
+  </div>
+
+  <!-- Test mode (admin presentation only — removed from the driver meter) -->
+  <div class="section-label">Test mode</div>
+  <div class="test-toggle-row">
+    <div>
+      <div class="tt-label">Simulate a drive</div>
+      <div class="tt-sub">Test the meter without GPS — move the speed slider.</div>
+    </div>
+    <label class="switch" style="position:relative;display:inline-block;width:48px;height:28px;flex-shrink:0;">
+      <input type="checkbox" id="m-test-toggle" style="opacity:0;width:0;height:0;" />
+      <span style="position:absolute;inset:0;background:var(--card2);border:1px solid var(--border);border-radius:999px;cursor:pointer;"></span>
+    </label>
+  </div>
+  <div class="meter-test-panel" id="m-test-panel" style="display:none;">
+    <div class="range-head">
+      <span class="lbl">Simulated speed</span>
+      <span class="val" id="m-test-speed-val">0 mph</span>
+    </div>
+    <input type="range" id="m-test-speed" min="0" max="70" step="1" value="0" />
+    <div style="font-size:12px;color:var(--muted);margin-top:8px;">
+      Below the switchover speed the meter bills <em>waiting time</em>; above it, <em>distance</em>.
+      Start the meter, then drag the slider to watch the fare build.
+    </div>
+  </div>
+</div>
+
+  <div class="modal-overlay" id="meter-history-modal">
+  <div class="modal" style="max-width:480px;width:100%;padding:0;max-height:88vh;display:flex;flex-direction:column;">
+    <div style="padding:20px 22px 14px;border-bottom:1px solid var(--border);">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <h2 style="font-size:20px;margin:0;">Trip History</h2>
+        <button id="meter-history-close" aria-label="Close" style="background:none;border:none;color:var(--muted);font-size:20px;cursor:pointer;padding:2px 6px;">✕</button>
+      </div>
+      <!-- Filters -->
+      <input type="search" id="meter-history-search" placeholder="Search by address…" autocomplete="off"
+             style="margin-top:14px;font-size:14px;padding:11px 14px;" />
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
+        <select id="meter-history-month" style="font-size:14px;padding:11px 12px;">
+          <option value="">All months</option>
+          <option value="1">January</option>
+          <option value="2">February</option>
+          <option value="3">March</option>
+          <option value="4">April</option>
+          <option value="5">May</option>
+          <option value="6">June</option>
+          <option value="7">July</option>
+          <option value="8">August</option>
+          <option value="9">September</option>
+          <option value="10">October</option>
+          <option value="11">November</option>
+          <option value="12">December</option>
+        </select>
+        <select id="meter-history-year" style="font-size:14px;padding:11px 12px;">
+          <option value="">All years</option>
+        </select>
+      </div>
+      <div id="meter-history-meta" style="font-size:12px;color:var(--muted);margin-top:10px;min-height:14px;"></div>
+    </div>
+    <div id="meter-history-list" style="overflow-y:auto;padding:14px 18px 20px;"></div>
+  </div>
+</div>
+
+<nav class="nav-bar" id="main-nav" style="display:none;">
+  <button class="nav-item active" data-view="view-dashboard">
+    <span class="nav-icon">🏠</span>
+    Home
+  </button>
+  <button class="nav-item" data-view="view-meter">
+    <span class="nav-icon">🚕</span>
+    Meter
+  </button>
+  <button class="nav-item" data-view="view-schedule">
+    <span class="nav-icon">⏰</span>
+    Schedule
+  </button>
+  <button class="nav-item" data-view="view-history">
+    <span class="nav-icon">📋</span>
+    History
+  </button>
+  <button class="nav-item" data-view="view-account">
+    <span class="nav-icon">👤</span>
+    Account
+  </button>
+</nav>
+
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/js/driver/meter.controller.js?v=52"></script>
+  <script>
+    (function () {
+      if (window.initMeter) window.initMeter();
+      // Presentation default: start in Test Mode so the speed slider is ready and
+      // no GPS permission is needed to demo the distance/time switchover.
+      try {
+        var tt = document.getElementById('m-test-toggle');
+        if (tt && !tt.checked) { tt.checked = true; tt.dispatchEvent(new Event('change')); }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

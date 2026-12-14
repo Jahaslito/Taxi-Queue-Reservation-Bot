@@ -39,6 +39,10 @@ module.exports = {
   stripeSecretKey:     process.env.STRIPE_SECRET_KEY     || null,
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || null,
   stripePriceId:       process.env.STRIPE_PRICE_ID       || null,
+  // Taxi Meter add-on ($16/mo recurring price). When unset the meter add-on
+  // simply can't be purchased (the /subscribe route 503s) — the rest of the app
+  // is unaffected.
+  stripeMeterPriceId:  process.env.STRIPE_METER_PRICE_ID || null,
   // Web Push (optional — generates with `npx web-push generate-vapid-keys`).
   // If unset, SSE in-app SOS alerts still work; only the background browser
   // push notifications are disabled. See sosService.js.

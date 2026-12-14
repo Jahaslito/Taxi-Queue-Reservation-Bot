@@ -8,7 +8,7 @@
 //   3. activate handler purges any caches not matching CACHE_NAME
 //   4. clients.claim() takes over open tabs immediately
 //   5. Next navigation (or app reopen) serves the new files
-const CACHE_VERSION = 'v43';
+const CACHE_VERSION = 'v55';
 const CACHE_NAME    = `san-queue-${CACHE_VERSION}`;
 
 // On localhost the service worker only gets in the way: cache-first serving of
@@ -29,6 +29,7 @@ const PRECACHE = [
   '/js/driver/dashboard.controller.js',
   '/js/driver/dispatchAlerts.controller.js',
   '/js/driver/history.controller.js',
+  '/js/driver/meter.controller.js',
   '/js/driver/schedule.controller.js',
   '/js/driver/sos.controller.js',
   '/js/driver/messages.controller.js',

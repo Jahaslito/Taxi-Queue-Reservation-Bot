@@ -10,7 +10,7 @@
 
 // ─── Navigation ───────────────────────────────────────────────────────────────
 // Views that show the bottom nav bar (main app screens)
-const MAIN_VIEWS = ['view-dashboard', 'view-schedule', 'view-history', 'view-account'];
+const MAIN_VIEWS = ['view-dashboard', 'view-meter', 'view-schedule', 'view-history', 'view-account'];
 
 function showView(viewId) {
   // Hide every view panel, then reveal the requested one
@@ -33,6 +33,12 @@ function showView(viewId) {
     if (window.initMessages) window.initMessages();
   }
   if (viewId === 'view-history')   loadHistory();
+  if (viewId === 'view-meter') {
+    if (window.initMeter) window.initMeter({
+      billingEnabled: !!(window.__APP_CONFIG__ && window.__APP_CONFIG__.billingEnabled),
+      meterAccess:    !!(driverProfile && driverProfile.meter_access),
+    });
+  }
   if (viewId === 'view-schedule')  loadSchedule();
   if (viewId === 'view-account') {
     if (window.renderAccountSubscription) window.renderAccountSubscription(driverProfile);
@@ -79,8 +85,22 @@ function routeDriver(profile) {
 // payment landed after boot), so the routeDriver gate never re-ran. Re-fetch
 // the profile — intentionally NOT behind requireSubscription, so it can't 402
 // and loop — and re-route to the billing lockout screen.
+// Keep the in-memory profile's meter flag in step after the driver buys or
+// cancels the meter add-on, so re-entering the meter tab reflects the new state
+// without a full profile refetch.
+window.onMeterAccessChanged = (hasAccess) => {
+  if (driverProfile) driverProfile.meter_access = !!hasAccess;
+};
+
 let reroutingSubscriptionLapse = false;
-window.onSubscriptionRequired = async () => {
+window.onSubscriptionRequired = async (data) => {
+  // Any meter add-on 402 (meter_access_required gate, meter_charge_failed on a
+  // declined unlock, etc.) is NOT a main-subscription lapse — the meter screen
+  // handles it inline (paywall + error). Don't bounce the whole app to the
+  // billing lockout screen, which would also yank the driver off the paywall
+  // right after a failed unlock.
+  if (data && typeof data.error === 'string' && data.error.startsWith('meter_')) return;
+
   if (reroutingSubscriptionLapse) return;
   reroutingSubscriptionLapse = true;
   try {

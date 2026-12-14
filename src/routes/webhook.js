@@ -14,7 +14,7 @@
 
 const express = require('express');
 const Driver  = require('../models/Driver');
-const { constructWebhookEvent, retrieveSubscription, retrievePaymentIntent, reactivateFromSetupIntent, payAllOpenInvoices, formatDeclineReason } = require('../services/stripeService');
+const { constructWebhookEvent, retrieveSubscription, retrievePaymentIntent, reactivateFromSetupIntent, payAllOpenInvoices, formatDeclineReason, subscriptionHasMeter } = require('../services/stripeService');
 const { sendPaymentFailedEmail } = require('../services/emailService');
 
 const router = express.Router();
@@ -143,16 +143,24 @@ router.post(
             ? new Date(sub.cancel_at * 1000)
             : null;
 
+          // Meter add-on access tracks the subscription's line items: unlocked
+          // only while the sub is live AND carries the meter price. A deleted /
+          // past_due / canceled sub, or one with the meter item removed, clears
+          // it. (sub.items.data is on the event object for subscription.* events.)
+          const meterAccess = ['active', 'trialing'].includes(sub.status)
+            && subscriptionHasMeter(sub);
+
           // Also persist stripe_subscription_id here so the link is recoverable
           // even if checkout.session.completed never reached this endpoint.
           await Driver.update(driver.id, {
             stripe_subscription_id:  sub.id,
             subscription_status:     sub.status,
+            meter_access:            meterAccess,
             trial_ends_at:           sub.trial_end ? new Date(sub.trial_end * 1000) : null,
             subscription_cancel_at:  cancelAt,
           });
 
-          console.log(`[Stripe Webhook] Driver ${driver.id} ${event.type}: ${sub.status}${cancelAt ? ` (cancels ${cancelAt.toISOString()})` : ''}`);
+          console.log(`[Stripe Webhook] Driver ${driver.id} ${event.type}: ${sub.status}${cancelAt ? ` (cancels ${cancelAt.toISOString()})` : ''}${meterAccess ? ' [meter]' : ''}`);
           break;
         }
 

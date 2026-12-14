@@ -8,6 +8,7 @@ const { authenticateAdmin, restrictInsuranceRole }   = require('../middleware/au
 const { triggerLimiter, apiLimiter, broadcastLimiter } = require('../middleware/rateLimiter');
 const validate               = require('../middleware/validate');
 const adminController        = require('../controllers/adminController');
+const adminMeterController   = require('../controllers/adminMeterController');
 const sosController          = require('../controllers/sosController');
 const adminMessagesController = require('../controllers/adminMessagesController');
 const insuranceController    = require('../controllers/insuranceController');
@@ -322,6 +323,24 @@ router.get(
   validate,
   adminController.getLogs,
 );
+
+// ─── Taxi Meter — trip history across all drivers ──────────────────────────────
+// Read-only. super_admin only (restrictInsuranceRole above 403's the insurance
+// role for anything outside /insurance). list returns trips + total + an
+// aggregate summary for the active filter.
+router.get(
+  '/meter/trips',
+  [
+    query('limit').optional().isInt({ min: 1, max: 200 }).toInt(),
+    query('offset').optional().isInt({ min: 0 }).toInt(),
+    query('q').optional().trim().isLength({ max: 120 }),
+    query('year').optional().isInt({ min: 2000, max: 2100 }).toInt(),
+    query('month').optional().isInt({ min: 1, max: 12 }).toInt(),
+  ],
+  validate,
+  adminMeterController.list,
+);
+router.get('/meter/trips/years', adminMeterController.years);
 
 // ─── Insurance module (Phase 1 — reporting) ────────────────────────────────────
 // All read-only except the audited DL reveals. DL numbers are masked in every

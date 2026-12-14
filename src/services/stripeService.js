@@ -487,6 +487,120 @@ async function scheduleCancelAtPeriodEnd(subscriptionId) {
   return getStripe().subscriptions.update(subscriptionId, { cancel_at_period_end: true });
 }
 
+// ─── Taxi Meter add-on ($16/mo subscription ITEM) ─────────────────────────────
+// The meter is a paid add-on sold ON TOP of the main queue subscription. It is
+// a second LINE ITEM on the driver's EXISTING subscription (price =
+// STRIPE_METER_PRICE_ID), never a separate subscription — so the main
+// subscription-status logic (pickRelevantSubscription) is untouched and the
+// add-on cannot exist without an active main subscription. meter_access on the
+// driver row is DERIVED from "the live subscription carries this item".
+
+// Read at call-time so the price can be set without a code deploy (env
+// authority: docker-compose.yml).
+function meterPriceId() {
+  return process.env.STRIPE_METER_PRICE_ID || null;
+}
+
+/**
+ * Does this subscription object carry the meter add-on price as a line item?
+ * `sub.items.data` is included by default on retrieved/listed subscriptions and
+ * on customer.subscription.* webhook event objects (first 10 items — a driver
+ * sub has at most the plan + the meter item, well within that).
+ * Pure / no I/O — exported for unit testing via `_subscriptionHasMeter`.
+ */
+function subscriptionHasMeter(sub) {
+  const priceId = meterPriceId();
+  if (!priceId || !sub || !sub.items || !Array.isArray(sub.items.data)) return false;
+  return sub.items.data.some((it) => it && it.price && it.price.id === priceId);
+}
+
+/** The subscription-item id of the meter add-on on a subscription, or null. */
+function meterItemId(sub) {
+  const priceId = meterPriceId();
+  if (!priceId || !sub || !sub.items || !Array.isArray(sub.items.data)) return null;
+  const it = sub.items.data.find((i) => i && i.price && i.price.id === priceId);
+  return it ? it.id : null;
+}
+
+/**
+ * Add the meter add-on as a line item on an EXISTING subscription, invoicing +
+ * charging the prorated amount IMMEDIATELY on the card already on file
+ * (`proration_behavior: 'always_invoice'`). The driver necessarily has a working
+ * card (they hold an active main subscription), so this normally settles at once.
+ *
+ * Idempotent: if the item is already present it is a no-op (added:false).
+ *
+ * `payment_behavior: 'error_if_incomplete'` is the crux of the "pay ⇒ unlocked,
+ * fail ⇒ locked, never charged-but-locked" guarantee: Stripe invoices + charges
+ * the proration on the card on file SYNCHRONOUSLY and, if it cannot be paid in
+ * full right now (decline or authentication required), THROWS a StripeCardError
+ * and rolls the item-add back atomically — no money captured, no item left on the
+ * subscription. So:
+ *   • the call THROWS  ⇒ nothing was charged and nothing added ⇒ caller shows the
+ *     decline and keeps the driver locked;
+ *   • the call RETURNS ⇒ the proration was collected ⇒ caller grants access.
+ *
+ * Returns { subscription, invoice, added }. `invoice` (latest, with its
+ * payment_intent expanded) is only a belt-and-suspenders signal for the caller;
+ * with error_if_incomplete a returned call already means the charge settled.
+ */
+async function addMeterItem(subscriptionId) {
+  const stripe  = getStripe();
+  const priceId = meterPriceId();
+  if (!priceId)        throw new Error('STRIPE_METER_PRICE_ID is not set');
+  if (!subscriptionId) throw new Error('addMeterItem: subscriptionId required');
+
+  const current = await stripe.subscriptions.retrieve(subscriptionId);
+  if (subscriptionHasMeter(current)) {
+    return { subscription: current, invoice: null, added: false };
+  }
+
+  // Throws on decline / auth-required and rolls back atomically (see above).
+  await stripe.subscriptionItems.create({
+    subscription:       subscriptionId,
+    price:              priceId,
+    quantity:           1,
+    proration_behavior: 'always_invoice',
+    payment_behavior:   'error_if_incomplete',
+  });
+
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId, {
+    expand: ['latest_invoice.payment_intent'],
+  });
+  const invoice = (subscription.latest_invoice && typeof subscription.latest_invoice === 'object')
+    ? subscription.latest_invoice
+    : null;
+  return { subscription, invoice, added: true };
+}
+
+/**
+ * Remove the meter add-on item from a subscription (driver cancelled the add-on,
+ * or we're rolling back a charge that didn't settle). The plan item always
+ * remains, so deleting the meter item never hits Stripe's "can't delete the last
+ * item" rule. No proration credit by default (`none`) — a rollback forgives
+ * nothing because nothing was successfully collected, and a voluntary cancel
+ * simply keeps the time already paid. Idempotent (removed:false if absent).
+ */
+async function removeMeterItem(subscriptionId, { prorate = false } = {}) {
+  const stripe  = getStripe();
+  const current = await stripe.subscriptions.retrieve(subscriptionId);
+  const itemId  = meterItemId(current);
+  if (!itemId) return { subscription: current, removed: false };
+
+  await stripe.subscriptionItems.del(itemId, {
+    proration_behavior: prorate ? 'create_prorations' : 'none',
+  });
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+  return { subscription, removed: true };
+}
+
+/** Void an open (unpaid) invoice — used to clean up a meter proration charge
+ *  that didn't settle, so Stripe doesn't keep dunning it. Best-effort. */
+async function voidInvoice(invoiceId) {
+  if (!invoiceId) return null;
+  return getStripe().invoices.voidInvoice(invoiceId);
+}
+
 /**
  * Verify the Stripe-Signature header and reconstruct the event.
  * Throws if the signature is invalid.
@@ -512,9 +626,17 @@ module.exports = {
   resumeSubscription,
   scheduleCancelAtPeriodEnd,
   constructWebhookEvent,
+  // Taxi Meter add-on
+  meterPriceId,
+  subscriptionHasMeter,
+  meterItemId,
+  addMeterItem,
+  removeMeterItem,
+  voidInvoice,
   // Exported for unit testing — not called by route handlers.
   _trialConfig:              trialConfig,
   _skipTrialConfig:          skipTrialConfig,
   _pickRelevantSubscription: pickRelevantSubscription,
   _formatDeclineReason:      formatDeclineReason,
+  _subscriptionHasMeter:     subscriptionHasMeter,
 };

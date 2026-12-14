@@ -27,6 +27,9 @@ const PUBLIC_FIELDS = [
   'subscription_cancel_at',
   // Card-on-file enforcement deadline (grandfathered cardless cohort)
   'card_required_by',
+  // Taxi Meter add-on ($16/mo) — true when the live subscription carries the
+  // meter price item. Drives the meter paywall vs. unlocked meter in the app.
+  'meter_access',
   // Stripe's reason for the most recent failed charge (cleared on success) —
   // shown on the Payment Required screen so drivers don't retry a bad card blind
   'last_payment_error',

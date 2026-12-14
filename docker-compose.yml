@@ -98,10 +98,22 @@ services:
       TELNYX_API_KEY:     ${TELNYX_API_KEY:-}
       TELNYX_FROM_NUMBER: ${TELNYX_FROM_NUMBER:-}
 
+      # Mapbox reverse-geocoding — taxi-meter trip start/end addresses.
+      # geocodingService tries Mapbox first (Geocoding v6 reverse), then falls
+      # back to Nominatim; without it trips save with null addresses (coords only).
+      # This is a PUBLISHABLE (pk.*) token — safe to bake as the default. Override
+      # per-environment by setting MAPBOX_TOKEN in the env; the env value wins.
+      MAPBOX_TOKEN: ${MAPBOX_TOKEN:-pk.eyJ1Ijoic2FuLXF1ZXVlIiwiYSI6ImNteG11d3V5dzBoMWsyenNhYWk1eThvZ20ifQ.zG1hlG2DDL4owCommXCqJA}
+
       # Stripe billing
       STRIPE_SECRET_KEY:      ${STRIPE_SECRET_KEY:-}
       STRIPE_PRICE_ID:        ${STRIPE_PRICE_ID:-}
       STRIPE_WEBHOOK_SECRET:  ${STRIPE_WEBHOOK_SECRET:-}
+      # Taxi Meter add-on — a $16/mo RECURRING price in the same Stripe account.
+      # Added as a line item on the driver's existing subscription when they
+      # unlock the meter. Create it in Stripe (Products → $16.00/month recurring)
+      # and set its price id here. Unset ⇒ the meter add-on can't be purchased.
+      STRIPE_METER_PRICE_ID:  ${STRIPE_METER_PRICE_ID:-price_1UmSqERtGnXS7TwpOLRHDRA1}
       # Free-trial length for NEW sign-ups, in days. Unset/0 = NO free trial
       # (card charged at Checkout). Set to 14 to restore the classic 14-day
       # trial — no code deploy needed.

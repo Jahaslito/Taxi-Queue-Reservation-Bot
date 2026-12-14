@@ -68,6 +68,10 @@ async function createDriver(overrides = {}) {
     // doesn't block them — mirrors what the migration does for real drivers
     email_verified_at:   new Date(),
     subscription_status: 'active',
+    // Default test drivers to the meter add-on so meter-trip tests aren't gated
+    // by requireMeterAccess. Tests that exercise the paywall override this to
+    // false (createDriver({ meter_access: false })).
+    meter_access:        true,
   };
 
   // Strip helper keys that are not real columns before inserting

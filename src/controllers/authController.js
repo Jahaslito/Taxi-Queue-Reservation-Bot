@@ -379,9 +379,13 @@ async function syncSubscriptionFromStripe(driver) {
   }
 
   const isLive = ['active', 'trialing'].includes(sub.status);
+  // Meter add-on access is derived from Stripe truth: the live subscription must
+  // carry the meter price as a line item. A lapsed/canceled sub ⇒ no access.
+  const meterAccess = isLive && stripeService.subscriptionHasMeter(sub);
   await Driver.update(driver.id, {
     stripe_subscription_id: sub.id,
     subscription_status:    sub.status,
+    meter_access:           meterAccess,
     trial_ends_at:          sub.trial_end ? new Date(sub.trial_end * 1000) : null,
     subscription_cancel_at: (sub.cancel_at_period_end && sub.cancel_at)
       ? new Date(sub.cancel_at * 1000)

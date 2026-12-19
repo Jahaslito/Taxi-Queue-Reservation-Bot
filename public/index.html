@@ -340,6 +340,14 @@
     .nav-item .nav-icon { font-size: 22px; line-height: 1; }
     .nav-item.active { color: var(--teal); }
 
+    /* Service picker (billing screen) + service rows (account screen) */
+    .svc-opt { display:flex; align-items:center; gap:13px; padding:14px 16px; border:1px solid var(--border); border-radius:14px; cursor:pointer; background:rgba(255,255,255,0.03); transition:border-color .15s, background .15s; }
+    .svc-opt input { accent-color: var(--teal); width:18px; height:18px; flex:none; margin:0; }
+    .svc-opt.selected { border-color: var(--teal); background:rgba(0,194,212,0.08); }
+    .svc-opt-title { font-size:15px; font-weight:700; color:var(--white); }
+    .svc-opt-desc { font-size:12px; color:var(--muted); margin-top:3px; line-height:1.4; }
+    .svc-price { color:var(--teal); font-weight:700; white-space:nowrap; }
+
     /* Padding for nav bar */
     .with-nav { padding-bottom: 90px; }
 
@@ -458,6 +466,55 @@
     }
     .switch input:checked + span { background: rgba(0,194,212,0.25); border-color: var(--teal); }
     .switch input:checked + span::after { transform: translateX(20px); background: var(--teal); }
+
+    /* Passenger fare display (full-screen) */
+    #m-passenger {
+      position: fixed; inset: 0; background: var(--navy, #0a0e1a); z-index: 1200;
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px; text-align: center;
+    }
+    #m-passenger.open { display: flex; }
+    #m-passenger .mp-lbl { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+    #m-passenger .mp-total { font-family: 'DM Sans', sans-serif; font-weight: 800; font-size: clamp(64px, 22vw, 176px); color: var(--teal); line-height: 1; }
+    #m-passenger .mp-sub { font-size: 16px; color: var(--muted2); margin-top: 16px; }
+    #m-passenger .mp-close { margin-top: 38px; min-width: 160px; }
+
+    /* Fare estimate result */
+    .est-fare { font-family: 'DM Sans', sans-serif; font-weight: 800; font-size: 40px; color: var(--teal); line-height: 1; }
+    .est-dest { font-size: 14px; color: var(--muted2); margin: 6px 0 14px; }
+    .est-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+    .est-grid > div { background: var(--card2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+    .est-grid span { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .est-grid b { font-size: 18px; }
+    .est-break { font-size: 13px; color: var(--muted2); margin-bottom: 10px; }
+    .est-note { font-size: 12px; color: var(--muted); line-height: 1.45; }
+    /* Address autocomplete dropdown */
+    .est-field { position: relative; }
+    .est-suggest {
+      position: absolute; top: calc(100% - 4px); left: 0; right: 0; z-index: 30;
+      background: var(--navy3, #141a2e); border: 1px solid var(--border); border-radius: 12px;
+      margin-top: 2px; max-height: 210px; overflow-y: auto; display: none;
+      box-shadow: 0 14px 34px rgba(0,0,0,0.5);
+    }
+    .est-suggest.open { display: block; }
+    .est-opt { padding: 10px 12px; font-size: 13px; cursor: pointer; border-bottom: 1px solid var(--border); line-height: 1.35; }
+    .est-opt:last-child { border-bottom: none; }
+    .est-opt:hover, .est-opt.active { background: var(--card2); }
+
+    /* Printable receipt — hidden on screen; only it prints */
+    #m-receipt { display: none; }
+    @media print {
+      body.printing-receipt { background: #fff !important; }
+      body.printing-receipt > *:not(#m-receipt) { display: none !important; }
+      body.printing-receipt #m-receipt { display: block !important; }
+      #m-receipt { color: #000; font-family: 'DM Sans', system-ui, sans-serif; padding: 24px; }
+      #m-receipt .rcpt-title { font-size: 20px; margin: 0 0 2px; }
+      #m-receipt .rcpt-sub { font-size: 12px; color: #555; margin-bottom: 16px; }
+      #m-receipt .rcpt-tbl { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+      #m-receipt .rcpt-tbl td { padding: 5px 0; font-size: 13px; border-bottom: 1px solid #eee; vertical-align: top; }
+      #m-receipt .rcpt-total td { font-weight: 800; font-size: 16px; border-top: 2px solid #000; border-bottom: none; padding-top: 10px; }
+      #m-receipt .rcpt-foot { font-size: 11px; color: #555; margin-top: 10px; line-height: 1.5; }
+    }
 
     /* ── Toast ── */
     .toast {
@@ -713,10 +770,36 @@
 
   <div style="padding: 28px 0 8px;">
     <h2 style="font-family:'DM Sans',sans-serif;font-size:24px;font-weight:800;">Create Account</h2>
-    <p style="color:var(--muted);font-size:14px;margin-top:6px;">Set up your scheduler in 2 minutes</p>
+    <p style="color:var(--muted);font-size:14px;margin-top:6px;">Set up your account in 2 minutes</p>
   </div>
 
   <div class="form-section">
+    <!-- Plan choice FIRST — meter-only hides the SAN eDispatch section below. -->
+    <div class="section-label">Choose your plan</div>
+    <div id="reg-service-picker" style="display:flex;flex-direction:column;gap:10px;margin-bottom:8px;">
+      <label class="svc-opt selected" data-svc="queue">
+        <input type="radio" name="reg-service" value="queue" checked>
+        <div>
+          <div class="svc-opt-title">Queue Management <span class="svc-price">· $16/mo</span></div>
+          <div class="svc-opt-desc">Automated SAN check-in, position claiming &amp; run history</div>
+        </div>
+      </label>
+      <label class="svc-opt" data-svc="meter">
+        <input type="radio" name="reg-service" value="meter">
+        <div>
+          <div class="svc-opt-title">Taxi Meter <span class="svc-price">· $16/mo</span></div>
+          <div class="svc-opt-desc">GPS soft meter with MTS-compliant fares &amp; trip history</div>
+        </div>
+      </label>
+      <label class="svc-opt" data-svc="both">
+        <input type="radio" name="reg-service" value="both">
+        <div>
+          <div class="svc-opt-title">Both <span class="svc-price">· $32/mo</span></div>
+          <div class="svc-opt-desc">Queue Management + Taxi Meter together</div>
+        </div>
+      </label>
+    </div>
+
     <div class="section-label">Your Details</div>
     <div class="form-group">
       <label>Full Name</label>
@@ -735,6 +818,9 @@
       <input type="password" id="reg-app-password" placeholder="Create a password for this app" />
     </div>
 
+    <!-- Queue-only fields — hidden by the register controller for a meter-only
+         signup (which has no SAN eDispatch login and no SAN cab). -->
+    <div id="reg-queue-fields">
     <div class="section-label">SAN eDispatch Credentials</div>
     <div class="form-group">
       <label>SAN eDispatch Username</label>
@@ -789,6 +875,7 @@
         When my cab is dispatched at the airport, SAN Queue may text me my name, cab number, and assigned terminal. I can reply STOP at any time to opt out. Msg &amp; data rates may apply.
       </span>
     </label>
+    </div><!-- /reg-queue-fields -->
 
     <!-- ─── Service notice (informational, not optional) ─── -->
     <div id="service-notice" style="
@@ -860,8 +947,38 @@
   <!-- Pricing pill -->
   <div style="text-align:center;margin-bottom:28px;">
     <div style="display:inline-flex;align-items:baseline;gap:4px;background:rgba(0,194,212,0.1);border:1px solid rgba(0,194,212,0.25);border-radius:40px;padding:10px 24px;">
-      <span style="font-family:'DM Sans',sans-serif;font-size:32px;font-weight:800;color:var(--white);">$16</span>
+      <span id="billing-price-amount" style="font-family:'DM Sans',sans-serif;font-size:32px;font-weight:800;color:var(--white);">$16</span>
       <span id="billing-price-suffix" style="font-size:15px;color:var(--muted);">/ month</span>
+    </div>
+  </div>
+
+  <!-- Service selection — shown only for a brand-new subscription (toggled by
+       prepareBillingView). Queue and the Meter are independent $16/mo services;
+       "Both" is simply the two line items ($32/mo). -->
+  <div id="billing-service-picker" style="display:none;margin-bottom:26px;">
+    <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:12px;text-align:center;">Choose your plan</div>
+    <div style="display:flex;flex-direction:column;gap:10px;">
+      <label class="svc-opt selected" data-svc="queue">
+        <input type="radio" name="billing-service" value="queue" checked>
+        <div>
+          <div class="svc-opt-title">Queue Management <span class="svc-price">· $16/mo</span></div>
+          <div class="svc-opt-desc">Automated SAN check-in, position claiming &amp; run history</div>
+        </div>
+      </label>
+      <label class="svc-opt" data-svc="meter">
+        <input type="radio" name="billing-service" value="meter">
+        <div>
+          <div class="svc-opt-title">Taxi Meter <span class="svc-price">· $16/mo</span></div>
+          <div class="svc-opt-desc">GPS soft meter with MTS-compliant fares &amp; trip history</div>
+        </div>
+      </label>
+      <label class="svc-opt" data-svc="both">
+        <input type="radio" name="billing-service" value="both">
+        <div>
+          <div class="svc-opt-title">Both <span class="svc-price">· $32/mo</span></div>
+          <div class="svc-opt-desc">Queue Management + Taxi Meter together</div>
+        </div>
+      </label>
     </div>
   </div>
 
@@ -993,7 +1110,7 @@
   </div>
 
   <!-- ── SOS — Idle button (hold-to-confirm) ──────────────────────────────── -->
-  <button id="btn-sos" style="
+  <button id="btn-sos" class="sos-trigger" style="
     position:relative; overflow:hidden;
     width:100%; margin-bottom:12px;
     background:linear-gradient(135deg, rgba(240,90,91,0.18), rgba(220,38,38,0.18));
@@ -1006,17 +1123,17 @@
     <div style="font-size:26px;line-height:1;flex-shrink:0;">🚨</div>
     <div style="flex:1;">
       <div style="font-weight:800;color:#fff;font-size:15px;letter-spacing:0.02em;">Emergency SOS</div>
-      <div id="btn-sos-sub" style="font-size:12px;color:rgba(252,165,165,0.85);margin-top:3px;">Press and hold for 2 seconds to alert admin</div>
+      <div id="btn-sos-sub" class="sos-trigger-sub" style="font-size:12px;color:rgba(252,165,165,0.85);margin-top:3px;">Press and hold for 2 seconds to alert admin</div>
     </div>
     <!-- progress ring during hold -->
     <div id="btn-sos-progress" style="
       position:absolute; left:0; bottom:0; height:3px;
-      width:0%; background:linear-gradient(90deg,#F05A5B,#dc2626);
+      width:calc(var(--sos-hold,0) * 100%); background:linear-gradient(90deg,#F05A5B,#dc2626);
       transition:width 80ms linear;"></div>
   </button>
 
   <!-- ── SOS — Active panel (replaces button while an alert is in flight) ── -->
-  <div id="sos-active-panel" style="
+  <div id="sos-active-panel" class="sos-active-panel" style="
     display:none; margin-bottom:12px;
     background:linear-gradient(135deg, rgba(240,90,91,0.18), rgba(220,38,38,0.10));
     border:1px solid rgba(240,90,91,0.55); border-radius:16px;
@@ -1025,33 +1142,33 @@
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
       <div style="width:10px;height:10px;border-radius:50%;background:#F05A5B;box-shadow:0 0 10px #F05A5B;animation:pulse 1.2s ease-in-out infinite;"></div>
       <div style="flex:1;font-weight:800;color:#fff;font-size:15px;letter-spacing:0.02em;">SOS Alert Active</div>
-      <div id="sos-active-status" style="font-size:11px;color:#fca5a5;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Waiting…</div>
+      <div id="sos-active-status" class="sos-active-status" style="font-size:11px;color:#fca5a5;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Waiting…</div>
     </div>
-    <div id="sos-active-detail" style="font-size:13px;color:var(--muted2);line-height:1.5;margin-bottom:12px;">
+    <div id="sos-active-detail" class="sos-active-detail" style="font-size:13px;color:var(--muted2);line-height:1.5;margin-bottom:12px;">
       Admin has been notified. Help is on the way.
     </div>
-    <div id="sos-location-status" style="font-size:12px;color:var(--muted);margin-bottom:12px;">📍 Locating you…</div>
+    <div id="sos-location-status" class="sos-location-status" style="font-size:12px;color:var(--muted);margin-bottom:12px;">📍 Locating you…</div>
 
     <!-- Shown only when geolocation was denied / failed. Lets the driver retry without leaving the screen. -->
-    <div id="sos-location-help" style="display:none; font-size:12px; background:rgba(245,166,35,0.08); border:1px solid rgba(245,166,35,0.35); border-radius:10px; padding:10px 12px; margin-bottom:10px;">
+    <div id="sos-location-help" class="sos-location-help" style="display:none; font-size:12px; background:rgba(245,166,35,0.08); border:1px solid rgba(245,166,35,0.35); border-radius:10px; padding:10px 12px; margin-bottom:10px;">
       <div style="font-weight:700;color:#fbbf24;margin-bottom:4px;">Location access blocked</div>
       <div style="color:var(--muted2);line-height:1.5;margin-bottom:8px;">
         Admin can still see your alert, but won't know your exact spot. If your browser remembered an earlier "Deny", you may need to enable Location for this site in browser settings.
       </div>
-      <button id="btn-sos-retry-location" class="btn btn-ghost" style="width:100%;padding:8px 12px;font-size:13px;color:#fbbf24;border-color:rgba(245,166,35,0.35);">
+      <button id="btn-sos-retry-location" class="btn btn-ghost sos-retry-location" style="width:100%;padding:8px 12px;font-size:13px;color:#fbbf24;border-color:rgba(245,166,35,0.35);">
         Try sharing location again
       </button>
     </div>
 
     <label style="display:flex;align-items:center;gap:10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:10px;cursor:pointer;">
-      <input type="checkbox" id="sos-live-toggle" style="width:18px;height:18px;accent-color:#F05A5B;">
+      <input type="checkbox" id="sos-live-toggle" class="sos-live-toggle" style="width:18px;height:18px;accent-color:#F05A5B;">
       <div style="flex:1;">
         <div style="font-size:13px;font-weight:600;color:#fff;">Share live location</div>
         <div style="font-size:11px;color:var(--muted);">Sends GPS updates every ~12s while alert is open</div>
       </div>
     </label>
 
-    <button id="btn-sos-cancel" class="btn btn-ghost" style="width:100%;font-size:14px;color:#fca5a5;border-color:rgba(240,90,91,0.35);">
+    <button id="btn-sos-cancel" class="btn btn-ghost sos-cancel" style="width:100%;font-size:14px;color:#fca5a5;border-color:rgba(240,90,91,0.35);">
       Cancel SOS Alert
     </button>
   </div>
@@ -1286,10 +1403,38 @@
       <div>
         <div id="acct-sub-status-badge" style="display:inline-block;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">—</div>
         <div id="acct-sub-trial-info" style="display:none;font-size:12px;color:var(--muted);margin-top:6px;"></div>
-        <div style="font-size:13px;color:var(--muted);margin-top:6px;">$16 / month · cancel any time</div>
+        <div id="acct-sub-price" style="font-size:13px;color:var(--muted);margin-top:6px;">$16 / month · cancel any time</div>
       </div>
       <button class="btn btn-ghost" id="btn-acct-billing" style="font-size:13px;padding:8px 16px;">Manage Billing</button>
     </div>
+  </div>
+
+  <!-- Your Services — add or drop Queue Management / Taxi Meter independently.
+       Rendered by renderServicesCard() from queue_access / meter_access. -->
+  <div class="status-card" id="acct-services-card" style="margin-bottom:16px;display:none;">
+    <div class="card-label">Your Services</div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:10px;">
+      <div style="flex:1;">
+        <div style="font-size:14px;font-weight:700;color:var(--white);">Queue Management</div>
+        <div id="acct-svc-queue-state" style="font-size:12px;color:var(--muted);margin-top:3px;">—</div>
+      </div>
+      <button class="btn btn-ghost" id="btn-acct-add-queue" style="font-size:13px;padding:8px 18px;display:none;width:auto;flex:none;white-space:nowrap;">Add · $16/mo</button>
+      <button class="btn btn-ghost" id="btn-acct-drop-queue" style="font-size:13px;padding:8px 18px;display:none;width:auto;flex:none;white-space:nowrap;">Remove</button>
+    </div>
+
+    <div style="height:1px;background:var(--border);margin:14px 0;"></div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      <div style="flex:1;">
+        <div style="font-size:14px;font-weight:700;color:var(--white);">Taxi Meter</div>
+        <div id="acct-svc-meter-state" style="font-size:12px;color:var(--muted);margin-top:3px;">—</div>
+      </div>
+      <button class="btn btn-ghost" id="btn-acct-add-meter" style="font-size:13px;padding:8px 18px;display:none;width:auto;flex:none;white-space:nowrap;">Add · $16/mo</button>
+      <button class="btn btn-ghost" id="btn-acct-drop-meter" style="font-size:13px;padding:8px 18px;display:none;width:auto;flex:none;white-space:nowrap;">Remove</button>
+    </div>
+
+    <div id="acct-svc-error" style="display:none;margin-top:12px;font-size:13px;color:#f87171;"></div>
   </div>
 
   <!-- Notifications card — drivers can toggle SMS opt-in here at any time. -->
@@ -1416,6 +1561,11 @@
     <div><div class="t-k">Now billing</div><div class="t-v" id="m-mode">—</div></div>
   </div>
 
+  <!-- GPS health banner — shown during a ride when GPS can't measure distance, so
+       a stalled meter never silently looks like it's "just not working". Styled by
+       the controller per severity (amber = weak/waiting, red = blocked). -->
+  <div id="m-gps-banner" style="display:none;border-radius:12px;padding:11px 14px;margin:4px 0 8px;font-size:12.5px;line-height:1.45;"></div>
+
   <!-- Controls -->
   <div class="meter-controls">
     <button class="btn btn-primary" id="m-btn-start">Start Meter</button>
@@ -1424,14 +1574,28 @@
     <button class="btn btn-ghost span2" id="m-btn-reset" style="display:none;">New Ride (Reset)</button>
   </div>
 
+  <!-- Flat airport rate ($28 for the first 5 mi; the meter resumes past that).
+       Amount & mileage are admin-configurable. Turning it on includes (and locks
+       out) the Airport Access Fee below. -->
+  <button class="btn-airport" id="m-btn-flat">Flat Airport Rate · $28.00</button>
+
   <!-- Airport Access Fee (§2.2(b)) -->
   <button class="btn-airport" id="m-btn-airport" disabled>Add Airport Access Fee</button>
 
   <!-- Trip history -->
-  <button class="btn btn-ghost" id="m-btn-history" style="margin-bottom:16px;">📋 Trip History</button>
+  <button class="btn btn-ghost" id="m-btn-history" style="margin-bottom:12px;">📋 Trip History</button>
+
+  <!-- Passenger view + upfront fare estimate -->
+  <div class="meter-controls" style="margin-bottom:16px;">
+    <button class="btn btn-ghost" id="m-btn-passenger">👁 Passenger View</button>
+    <button class="btn btn-ghost" id="m-btn-estimate">💲 Fare Estimate</button>
+  </div>
 
   <!-- Rates -->
   <div class="section-label">Rates of fare</div>
+  <div style="font-size:12px;color:var(--muted);margin:-2px 2px 10px;line-height:1.45;">
+    Set by SAN&nbsp;Queue to the MTS-approved maximums. Read-only — contact an admin to change.
+  </div>
   <div class="meter-rates">
     <div>
       <label for="m-base">Base / flag ($)</label>
@@ -1451,13 +1615,97 @@
     </div>
   </div>
 
+  <!-- Inspection — Wait Time ON/OFF for the §2.2(e) one-mile measured-course test.
+       OFF makes the meter bill distance only (any speed); ON is normal operation. -->
+  <div class="section-label">Inspection</div>
+  <div class="test-toggle-row">
+    <div>
+      <div class="tt-label">Wait time</div>
+      <div class="tt-sub">Turn off for a measured-course test — the meter bills distance only, with no waiting charges.</div>
+    </div>
+    <label class="switch" style="position:relative;display:inline-block;width:48px;height:28px;flex-shrink:0;">
+      <input type="checkbox" id="m-waittime-toggle" checked style="opacity:0;width:0;height:0;" />
+      <span style="position:absolute;inset:0;background:var(--card2);border:1px solid var(--border);border-radius:999px;cursor:pointer;"></span>
+    </label>
+  </div>
+  <div id="m-waittime-banner" style="display:none;background:rgba(245,166,35,0.12);border:1px solid rgba(245,166,35,0.45);border-radius:12px;padding:11px 14px;margin:4px 0 8px;font-size:12.5px;line-height:1.45;color:var(--amber);">
+    ⚠️ <strong>Wait time is OFF</strong> — billing distance only (measured-course test). Turn it back on for normal fares.
+  </div>
+
   <!-- Cancel the $16/mo add-on. Hidden in test/standalone (no billing). -->
   <button class="btn btn-ghost" id="m-btn-cancel-addon"
           style="margin-top:18px;font-size:13px;color:var(--muted);display:none;">
     Cancel meter add-on
   </button>
 
+  <!-- Software version (inspection) -->
+  <div id="m-version" style="text-align:center;font-size:11px;color:var(--muted);margin-top:18px;letter-spacing:0.04em;">Soft Meter</div>
+
   </div><!-- /#m-body -->
+
+  <!-- ══ Emergency SOS on the meter — same flow as the dashboard button ══
+       Meter-only drivers have no Home tab, so this is their SOS access. The
+       shared sos-* classes let sos.controller.js drive this and the dashboard
+       button from one state machine. Fixed so it floats above the meter; a
+       direct child of #view-meter so it shows even while the meter is paywalled. -->
+  <button class="sos-trigger" id="btn-sos-meter" aria-label="Emergency SOS — press and hold 2 seconds" title="Press and hold 2 seconds to alert admin" style="
+    position:fixed; right:20px; bottom:88px; z-index:60;
+    width:76px; height:76px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(circle at 50% 32%, #ff6f6f, #dc2626 72%);
+    border:none; cursor:pointer; user-select:none; overflow:hidden;
+    box-shadow:0 12px 26px rgba(220,38,38,0.5), 0 5px 12px rgba(0,0,0,0.4), 0 1px 0 rgba(255,255,255,0.25) inset;
+    -webkit-tap-highlight-color:transparent; touch-action:none;
+    transition:transform .1s, box-shadow .1s;">
+    <!-- hold-to-confirm progress ring, driven by the --sos-hold CSS var (0→1) -->
+    <span aria-hidden="true" style="
+      position:absolute; inset:0; border-radius:50%; pointer-events:none;
+      background:conic-gradient(rgba(255,255,255,0.9) calc(var(--sos-hold,0) * 360deg), rgba(255,255,255,0) 0);
+      -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 5px));
+              mask:radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 5px));"></span>
+    <span style="position:relative;font-family:'DM Sans',sans-serif;font-weight:800;font-size:22px;letter-spacing:0.08em;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,0.4);">SOS</span>
+  </button>
+
+  <!-- Active panel for the meter SOS — a fixed bottom sheet shown while an alert
+       is in flight (mirrors the dashboard panel; same sos-* classes). -->
+  <div class="sos-active-panel" id="sos-active-panel-meter" style="
+    display:none; position:fixed; left:50%; transform:translateX(-50%);
+    bottom:84px; z-index:61; width:calc(100% - 32px); max-width:440px;
+    background:linear-gradient(135deg, rgba(42,12,14,0.98), rgba(28,9,11,0.98));
+    border:1px solid rgba(240,90,91,0.55); border-radius:16px; padding:16px 18px;
+    box-shadow:0 14px 34px rgba(0,0,0,0.55);">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+      <div style="width:10px;height:10px;border-radius:50%;background:#F05A5B;box-shadow:0 0 10px #F05A5B;animation:pulse 1.2s ease-in-out infinite;"></div>
+      <div style="flex:1;font-weight:800;color:#fff;font-size:15px;letter-spacing:0.02em;">SOS Alert Active</div>
+      <div class="sos-active-status" style="font-size:11px;color:#fca5a5;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Waiting…</div>
+    </div>
+    <div class="sos-active-detail" style="font-size:13px;color:var(--muted2);line-height:1.5;margin-bottom:12px;">
+      Admin has been notified. Help is on the way.
+    </div>
+    <div class="sos-location-status" style="font-size:12px;color:var(--muted);margin-bottom:12px;">📍 Locating you…</div>
+
+    <div class="sos-location-help" style="display:none; font-size:12px; background:rgba(245,166,35,0.08); border:1px solid rgba(245,166,35,0.35); border-radius:10px; padding:10px 12px; margin-bottom:10px;">
+      <div style="font-weight:700;color:#fbbf24;margin-bottom:4px;">Location access blocked</div>
+      <div style="color:var(--muted2);line-height:1.5;margin-bottom:8px;">
+        Admin can still see your alert, but won't know your exact spot. If your browser remembered an earlier "Deny", you may need to enable Location for this site in browser settings.
+      </div>
+      <button class="btn btn-ghost sos-retry-location" style="width:100%;padding:8px 12px;font-size:13px;color:#fbbf24;border-color:rgba(245,166,35,0.35);">
+        Try sharing location again
+      </button>
+    </div>
+
+    <label style="display:flex;align-items:center;gap:10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:10px;cursor:pointer;">
+      <input type="checkbox" class="sos-live-toggle" style="width:18px;height:18px;accent-color:#F05A5B;">
+      <div style="flex:1;">
+        <div style="font-size:13px;font-weight:600;color:#fff;">Share live location</div>
+        <div style="font-size:11px;color:var(--muted);">Sends GPS updates every ~12s while alert is open</div>
+      </div>
+    </label>
+
+    <button class="btn btn-ghost sos-cancel" style="width:100%;font-size:14px;color:#fca5a5;border-color:rgba(240,90,91,0.35);">
+      Cancel SOS Alert
+    </button>
+  </div>
 </div>
 
 <!-- Trip History modal -->
@@ -1571,6 +1819,38 @@
       </div>
     </div>
     <div class="msg-inbox-list" id="msg-inbox-list"></div>
+  </div>
+</div>
+
+<!-- Passenger fare display (full-screen, read-only) -->
+<div id="m-passenger">
+  <div class="mp-lbl">Total Fare (USD)</div>
+  <div class="mp-total" id="m-passenger-total">$0.00</div>
+  <div class="mp-sub" id="m-passenger-sub">Ready</div>
+  <button class="btn btn-primary mp-close" id="m-passenger-close">Done</button>
+</div>
+
+<!-- Upfront fare estimate modal -->
+<div class="modal-overlay" id="meter-estimate-modal">
+  <div class="modal" style="max-width:420px;width:100%;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <h2 style="font-size:19px;margin:0;">Fare estimate</h2>
+      <button id="m-estimate-close" aria-label="Close" style="background:none;border:none;color:var(--muted);font-size:24px;line-height:1;cursor:pointer;">&times;</button>
+    </div>
+    <p style="font-size:13px;color:var(--muted);margin:0 0 14px;">Estimate the fare between a pickup and a destination. Leave <b>From</b> blank to use your current location.</p>
+    <label for="m-estimate-from" style="font-size:12px;color:var(--muted);">From</label>
+    <div class="est-field">
+      <input type="text" id="m-estimate-from" placeholder="Current location — or type a pickup address" autocomplete="off" />
+      <div class="est-suggest" id="m-estimate-from-list"></div>
+    </div>
+    <label for="m-estimate-to" style="font-size:12px;color:var(--muted);display:block;margin-top:10px;">To</label>
+    <div class="est-field">
+      <input type="text" id="m-estimate-to" placeholder="Destination address or place" autocomplete="off" />
+      <div class="est-suggest" id="m-estimate-to-list"></div>
+    </div>
+    <button class="btn btn-primary" id="m-estimate-go" style="width:100%;margin-top:14px;">Get estimate</button>
+    <div id="m-estimate-error" style="display:none;color:#e5484d;font-size:13px;margin-top:10px;"></div>
+    <div id="m-estimate-result" style="display:none;margin-top:16px;"></div>
   </div>
 </div>
 

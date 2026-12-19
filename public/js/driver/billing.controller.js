@@ -57,7 +57,121 @@ window.renderAccountSubscription = function (profile) {
   if (!profile) return;
   renderSubscriptionBadge(profile.subscription_status);
   renderTrialInfo(profile);
+  renderServicesCard(profile);
 };
+
+// ─── Account → Your Services ──────────────────────────────────────────────────
+// Add or drop Queue Management and the Taxi Meter independently. "Add" charges
+// the prorated amount on the card on file immediately (queue/meter subscribe) and
+// unlocks the service; from the next cycle the driver is billed for everything
+// they hold. "Remove" drops that line item. Removing your ONLY remaining service
+// is refused here (409 last_service) and points to Manage Billing, so a whole-
+// account cancel never happens silently through a "Remove" tap.
+function renderServicesCard(profile) {
+  const card = document.getElementById('acct-services-card');
+  if (!card) return;
+
+  // Services only exist under real billing with a live subscription (the account
+  // screen is only reachable when live, but guard anyway).
+  const billingOn = !(window.__APP_CONFIG__ && window.__APP_CONFIG__.billingEnabled === false);
+  const live = ['active', 'trialing'].includes(profile.subscription_status);
+  if (!billingOn || !live) { card.style.display = 'none'; return; }
+  card.style.display = '';
+
+  const hasQueue = !!profile.queue_access;
+  const hasMeter = !!profile.meter_access;
+
+  const qState = document.getElementById('acct-svc-queue-state');
+  const mState = document.getElementById('acct-svc-meter-state');
+  if (qState) qState.textContent = hasQueue ? 'Active · $16 / month' : 'Not added';
+  if (mState) mState.textContent = hasMeter ? 'Active · $16 / month' : 'Not added';
+
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  show('btn-acct-add-queue',  !hasQueue);
+  show('btn-acct-drop-queue',  hasQueue);
+  show('btn-acct-add-meter',  !hasMeter);
+  show('btn-acct-drop-meter',  hasMeter);
+
+  const price = document.getElementById('acct-sub-price');
+  if (price) price.textContent = `$${16 * ((hasQueue ? 1 : 0) + (hasMeter ? 1 : 0))} / month · cancel any time`;
+
+  const err = document.getElementById('acct-svc-error');
+  if (err) { err.style.display = 'none'; err.textContent = ''; }
+
+  wireServicesCard();
+}
+
+function _svcErr(msg) {
+  const err = document.getElementById('acct-svc-error');
+  if (err) { err.textContent = msg; err.style.display = 'block'; }
+}
+
+// Patch the in-memory profile after a service change + re-render. Nav gating
+// (hiding queue tabs for a meter-only driver, etc.) lives in app.js and is driven
+// by the onQueue/MeterAccessChanged hooks.
+function _applyServiceChange(patch) {
+  if (typeof driverProfile === 'undefined' || !driverProfile) return;
+  Object.assign(driverProfile, patch);
+  if ('queue_access' in patch && window.onQueueAccessChanged) window.onQueueAccessChanged(driverProfile.queue_access);
+  if ('meter_access' in patch && window.onMeterAccessChanged) window.onMeterAccessChanged(driverProfile.meter_access);
+  renderServicesCard(driverProfile);
+}
+
+let _servicesWired = false;
+function wireServicesCard() {
+  if (_servicesWired) return;
+  _servicesWired = true;
+
+  const run = async (btn, busyLabel, fn) => {
+    const orig = btn.textContent;
+    btn.disabled = true; btn.textContent = busyLabel;
+    const err = document.getElementById('acct-svc-error');
+    if (err) err.style.display = 'none';
+    try {
+      await fn();
+    } catch (e) {
+      _svcErr((e && e.data && e.data.message) || (e && e.message) || 'Something went wrong. Please try again.');
+    } finally {
+      btn.disabled = false; btn.textContent = orig;
+    }
+  };
+
+  document.getElementById('btn-acct-add-queue')?.addEventListener('click', function () {
+    run(this, 'Adding…', async () => {
+      const r = await api('/api/driver/queue/subscribe', { method: 'POST' });
+      if (!(r && r.queue_access)) throw new Error((r && r.message) || 'Could not add queue management.');
+      _applyServiceChange({ queue_access: true });
+      if (window.showToast) showToast('Queue Management added — you’re all set!', 'success');
+    });
+  });
+
+  document.getElementById('btn-acct-add-meter')?.addEventListener('click', function () {
+    run(this, 'Adding…', async () => {
+      const r = await api('/api/driver/meter/subscribe', { method: 'POST' });
+      if (!(r && r.meter_access)) throw new Error((r && r.message) || 'Could not add the meter.');
+      _applyServiceChange({ meter_access: true });
+      if (window.showToast) showToast('Taxi Meter added — you’re all set!', 'success');
+    });
+  });
+
+  document.getElementById('btn-acct-drop-queue')?.addEventListener('click', function () {
+    if (!window.confirm('Remove Queue Management? You’ll lose automated check-in immediately and won’t be billed for it again.')) return;
+    run(this, 'Removing…', async () => {
+      await api('/api/driver/queue/cancel', { method: 'POST' });
+      _applyServiceChange({ queue_access: false });
+      if (window.showToast) showToast('Queue Management removed.', 'success');
+    });
+  });
+
+  document.getElementById('btn-acct-drop-meter')?.addEventListener('click', function () {
+    if (!window.confirm('Remove the Taxi Meter? The meter will lock immediately and you won’t be billed for it again.')) return;
+    run(this, 'Removing…', async () => {
+      await api('/api/driver/meter/cancel', { method: 'POST' });
+      _applyServiceChange({ meter_access: false });
+      if (window.showToast) showToast('Taxi Meter removed.', 'success');
+    });
+  });
+}
 
 // ─── Persistent "add a card" dashboard banner ─────────────────────────────────
 // Shown whenever the driver carries a card_required_by deadline (the grandfathered
@@ -173,6 +287,80 @@ document.getElementById('btn-dash-add-card')?.addEventListener('click', async fu
   }
 });
 
+// ─── Service picker (new-subscription billing screen) ─────────────────────────
+// Queue and the Taxi Meter are independent $16/mo services. A new signup chooses
+// Queue, Meter, or Both ($32) and that selection is sent to create-checkout as
+// `services`. Only shown for a brand-new subscription — reactivation/resubscribe
+// branches keep their existing items and hide the picker.
+const SVC_MONTHLY = { queue: 16, meter: 16, both: 32 };
+
+function selectedBillingChoice() {
+  const r = document.querySelector('input[name="billing-service"]:checked');
+  return (r && r.value) || 'queue';
+}
+function choiceToServices(choice) {
+  return choice === 'both' ? ['queue', 'meter'] : [choice];
+}
+function refreshBillingPrice() {
+  const amt = SVC_MONTHLY[selectedBillingChoice()] || 16;
+  const amtEl = document.getElementById('billing-price-amount');
+  if (amtEl) amtEl.textContent = '$' + amt;
+  const sub = document.getElementById('billing-view-subtitle');
+  if (sub) sub.innerHTML = `<strong style="color:var(--white);">$${amt} / month</strong> — cancel any time`;
+  const note = document.getElementById('billing-cta-note');
+  if (note) note.textContent = `Card required — you'll be charged $${amt} today. Cancel any time.`;
+}
+
+let _billingPickerWired = false;
+function wireBillingPicker() {
+  if (_billingPickerWired) return;
+  _billingPickerWired = true;
+  document.querySelectorAll('#billing-service-picker .svc-opt').forEach((opt) => {
+    opt.addEventListener('click', () => {
+      const input = opt.querySelector('input');
+      if (input) input.checked = true;
+      document.querySelectorAll('#billing-service-picker .svc-opt')
+        .forEach((o) => o.classList.toggle('selected', o === opt));
+      refreshBillingPrice();
+    });
+  });
+}
+// The plan chosen at the top of registration, stashed by the register handler,
+// so the billing screen opens pre-set to it. One-shot: cleared once read.
+function signupChoiceFromStash() {
+  try {
+    const raw = localStorage.getItem('sanqueue_signup_services');
+    if (!raw) return null;
+    localStorage.removeItem('sanqueue_signup_services');
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr) || !arr.length) return null;
+    const hasQ = arr.includes('queue');
+    const hasM = arr.includes('meter');
+    if (hasQ && hasM) return 'both';
+    if (hasM) return 'meter';
+    if (hasQ) return 'queue';
+  } catch { /* ignore */ }
+  return null;
+}
+
+function showBillingPicker(show) {
+  const picker = document.getElementById('billing-service-picker');
+  if (picker) picker.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  wireBillingPicker();
+  // Pre-select the plan chosen at registration (if any), else default to Queue.
+  const choice = signupChoiceFromStash() || 'queue';
+  const radio = document.querySelector(`input[name="billing-service"][value="${choice}"]`);
+  if (radio) radio.checked = true;
+  document.querySelectorAll('#billing-service-picker .svc-opt')
+    .forEach((o) => o.classList.toggle('selected', o.dataset.svc === choice));
+  refreshBillingPrice();
+}
+function billingPickerVisible() {
+  const p = document.getElementById('billing-service-picker');
+  return !!p && p.style.display !== 'none';
+}
+
 // ─── view-billing helpers ─────────────────────────────────────────────────────
 
 /**
@@ -189,6 +377,11 @@ window.prepareBillingView = function (profile) {
   const errEl = document.getElementById('billing-error');
   errEl.style.display = 'none';
   errEl.textContent   = '';
+
+  // Hidden for every reactivation/resubscribe branch below; the new-subscription
+  // branch turns it back on. (A resubscribing driver keeps their prior services;
+  // they add/drop services from Account → Your Services instead.)
+  showBillingPicker(false);
 
   // Stripe's reason for the last failed charge (cleared server-side the moment
   // a payment succeeds). Telling drivers WHY stops them retrying the same bad
@@ -271,6 +464,9 @@ window.prepareBillingView = function (profile) {
     manageSection.style.display = 'none';
     setPriceSuffix(false);
     if (ctaNote) { ctaNote.textContent = NEW_SUB_NOTE; ctaNote.style.display = ''; }
+    // Brand-new subscription — let them choose Queue / Meter / Both. This also
+    // sets the pill, subtitle and CTA note to the selected plan's price.
+    showBillingPicker(true);
   }
 
   // Try to restore access silently in the background. The manual refresh button
@@ -390,8 +586,15 @@ document.getElementById('btn-start-billing').addEventListener('click', async fun
   // subscription; everyone else starts/restarts one. Set by prepareBillingView.
   const endpoint = this.dataset.endpoint || '/api/auth/driver/create-checkout';
 
+  // Send the chosen services only for a brand-new subscription (picker visible).
+  // Reactivation / resubscribe endpoints keep whatever items already exist.
+  const opts = { method: 'POST' };
+  if (billingPickerVisible() && endpoint === '/api/auth/driver/create-checkout') {
+    opts.body = JSON.stringify({ services: choiceToServices(selectedBillingChoice()) });
+  }
+
   try {
-    const data = await api(endpoint, { method: 'POST' });
+    const data = await api(endpoint, opts);
     // Duplicate-checkout guard tripped server-side: they already paid and
     // Stripe holds a live subscription — let them straight in, no re-charge.
     if (data.already_subscribed) {

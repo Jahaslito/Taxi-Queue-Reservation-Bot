@@ -124,19 +124,58 @@ document.getElementById('btn-inactive-back').addEventListener('click', () => {
 // The Register button stays disabled until the driver's SAN eDispatch login is
 // confirmed live. Editing any SAN field invalidates a prior pass and re-locks it.
 let sanVerified = false;
+
+// Registration picks a service first. SAN verification only gates a QUEUE signup;
+// a meter-only signup has no SAN login to test, so Register is always enabled.
+function regWantsQueue() {
+  const r = document.querySelector('input[name="reg-service"]:checked');
+  const v = (r && r.value) || 'queue';
+  return v === 'queue' || v === 'both';
+}
+function regServices() {
+  const r = document.querySelector('input[name="reg-service"]:checked');
+  const v = (r && r.value) || 'queue';
+  return v === 'both' ? ['queue', 'meter'] : [v];
+}
+function updateRegisterGate() {
+  const btn = document.getElementById('btn-register');
+  if (!btn) return;
+  btn.disabled = regWantsQueue() ? !sanVerified : false;
+}
 function setSanVerified(ok) {
   sanVerified = ok;
-  document.getElementById('btn-register').disabled = !ok;
+  updateRegisterGate();
 }
 function resetSanVerified() {
   if (sanVerified || document.getElementById('san-verify-status').textContent) {
-    setSanVerified(false);
+    sanVerified = false;
     document.getElementById('san-verify-status').textContent = '';
+    updateRegisterGate();
   }
 }
 ['reg-san-username', 'reg-san-password', 'reg-vehicle'].forEach((id) =>
   document.getElementById(id).addEventListener('input', resetSanVerified),
 );
+
+// Service picker at the top of registration: highlight the choice, show/hide the
+// SAN eDispatch section, and re-gate the Register button.
+function applyRegisterService() {
+  const sel = document.querySelector('input[name="reg-service"]:checked');
+  const val = (sel && sel.value) || 'queue';
+  document.querySelectorAll('#reg-service-picker .svc-opt')
+    .forEach((o) => o.classList.toggle('selected', o.dataset.svc === val));
+  const qf = document.getElementById('reg-queue-fields');
+  if (qf) qf.style.display = regWantsQueue() ? '' : 'none';
+  updateRegisterGate();
+}
+document.querySelectorAll('#reg-service-picker .svc-opt').forEach((opt) => {
+  opt.addEventListener('click', () => {
+    const input = opt.querySelector('input');
+    if (input) input.checked = true;
+    applyRegisterService();
+  });
+});
+applyRegisterService(); // set initial state (Queue selected by default)
 
 document.getElementById('btn-verify-san').addEventListener('click', async () => {
   const sanUsername   = document.getElementById('reg-san-username').value.trim();
@@ -197,8 +236,14 @@ document.getElementById('btn-register').addEventListener('click', async () => {
   const errEl         = document.getElementById('reg-error');
   errEl.textContent   = '';
 
-  if (!name || !appPassword || !sanUsername || !sanPassword || !vehicleNumber) {
+  const services  = regServices();
+  const needQueue = services.includes('queue');
+
+  if (!name || !appPassword) {
     errEl.textContent = 'Please fill in all required fields'; return;
+  }
+  if (needQueue && (!sanUsername || !sanPassword || !vehicleNumber)) {
+    errEl.textContent = 'SAN eDispatch username, password and vehicle number are required for Queue Management.'; return;
   }
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     errEl.textContent = 'A valid email address is required'; return;
@@ -210,8 +255,10 @@ document.getElementById('btn-register').addEventListener('click', async () => {
   try {
     const data = await api('/api/auth/driver/register', {
       method: 'POST',
-      body: JSON.stringify({ name, phone, email, appPassword, sanUsername, sanPassword, vehicleNumber, smsOptIn }),
+      body: JSON.stringify({ name, phone, email, appPassword, sanUsername, sanPassword, vehicleNumber, smsOptIn, services }),
     });
+    // Remember the chosen plan so the billing screen pre-selects it at checkout.
+    try { localStorage.setItem('sanqueue_signup_services', JSON.stringify(services)); } catch { /* ignore */ }
     showToast('Account created! Welcome 🎉');
     routeDriver(data.driver);
   } catch (err) {
@@ -224,7 +271,7 @@ document.getElementById('btn-register').addEventListener('click', async () => {
     }
   } finally {
     btn.innerHTML = 'Create Account';
-    btn.disabled = !sanVerified; // keep gated unless SAN creds are still confirmed
+    updateRegisterGate(); // meter-only stays enabled; queue stays gated on SAN verify
   }
 });
 

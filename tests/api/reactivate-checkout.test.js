@@ -35,9 +35,11 @@ jest.mock('../../src/services/stripeService', () => ({
   // past_due. Default: no new card on file yet, so nothing settles and the
   // driver is routed to setup-mode Checkout to add one.
   settleOpenBalanceNow:     jest.fn().mockResolvedValue({ settled: false, newStatus: null, skipped: 'card_already_tried' }),
-  // syncSubscriptionFromStripe derives meter_access from the live subscription's
-  // line items. These tests don't exercise the meter add-on, so no meter item.
+  // syncSubscriptionFromStripe derives meter_access AND queue_access from the live
+  // subscription's line items. These tests don't exercise either add-on directly;
+  // queue defaults to present (the historical single-plan subscription).
   subscriptionHasMeter:     jest.fn(() => false),
+  subscriptionHasQueue:     jest.fn(() => true),
 }));
 
 const request    = require('supertest');

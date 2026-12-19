@@ -14,7 +14,7 @@
 
 const express = require('express');
 const Driver  = require('../models/Driver');
-const { constructWebhookEvent, retrieveSubscription, retrievePaymentIntent, reactivateFromSetupIntent, payAllOpenInvoices, formatDeclineReason, subscriptionHasMeter } = require('../services/stripeService');
+const { constructWebhookEvent, retrieveSubscription, retrievePaymentIntent, reactivateFromSetupIntent, payAllOpenInvoices, formatDeclineReason, subscriptionHasMeter, subscriptionHasQueue } = require('../services/stripeService');
 const { sendPaymentFailedEmail } = require('../services/emailService');
 
 const router = express.Router();
@@ -102,12 +102,18 @@ router.post(
           }
 
           // Fetch the newly-created subscription to get its status + trial_end
-          const sub = await retrieveSubscription(session.subscription);
+          const sub    = await retrieveSubscription(session.subscription);
+          const isLive = ['active', 'trialing'].includes(sub.status);
 
           await Driver.update(parseInt(driverId, 10), {
             stripe_customer_id:     session.customer,
             stripe_subscription_id: session.subscription,
             subscription_status:    sub.status,
+            // Which services the driver bought at Checkout — derived from the
+            // subscription's line items so meter-only / queue-only / both are all
+            // correct immediately on return (not only after the later sub.* event).
+            meter_access:           isLive && subscriptionHasMeter(sub),
+            queue_access:           isLive && subscriptionHasQueue(sub),
             trial_ends_at:          sub.trial_end ? new Date(sub.trial_end * 1000) : null,
             // A card is now on file — lift any card-enforcement lock and
             // re-activate a driver the sweep had deactivated.
@@ -147,8 +153,9 @@ router.post(
           // only while the sub is live AND carries the meter price. A deleted /
           // past_due / canceled sub, or one with the meter item removed, clears
           // it. (sub.items.data is on the event object for subscription.* events.)
-          const meterAccess = ['active', 'trialing'].includes(sub.status)
-            && subscriptionHasMeter(sub);
+          const isLive      = ['active', 'trialing'].includes(sub.status);
+          const meterAccess = isLive && subscriptionHasMeter(sub);
+          const queueAccess = isLive && subscriptionHasQueue(sub);
 
           // Also persist stripe_subscription_id here so the link is recoverable
           // even if checkout.session.completed never reached this endpoint.
@@ -156,11 +163,12 @@ router.post(
             stripe_subscription_id:  sub.id,
             subscription_status:     sub.status,
             meter_access:            meterAccess,
+            queue_access:            queueAccess,
             trial_ends_at:           sub.trial_end ? new Date(sub.trial_end * 1000) : null,
             subscription_cancel_at:  cancelAt,
           });
 
-          console.log(`[Stripe Webhook] Driver ${driver.id} ${event.type}: ${sub.status}${cancelAt ? ` (cancels ${cancelAt.toISOString()})` : ''}${meterAccess ? ' [meter]' : ''}`);
+          console.log(`[Stripe Webhook] Driver ${driver.id} ${event.type}: ${sub.status}${cancelAt ? ` (cancels ${cancelAt.toISOString()})` : ''}${queueAccess ? ' [queue]' : ''}${meterAccess ? ' [meter]' : ''}`);
           break;
         }
 

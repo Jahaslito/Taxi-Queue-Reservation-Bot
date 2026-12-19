@@ -1,16 +1,23 @@
 // ─── Driver SOS Controller ───────────────────────────────────────────────────
-// Hold-to-confirm SOS button. When the driver holds for 2 s:
+// Hold-to-confirm SOS. When the driver holds a trigger for 2 s:
 //   1. Fire alert IMMEDIATELY (no waiting on geolocation — coords might be null)
 //   2. In parallel, ask the browser for a one-shot GPS fix; patch the alert
 //      with coords as soon as they arrive
 //   3. UI swaps to the "Active" panel. Driver can toggle live tracking, which
 //      starts a watchPosition stream of updates, or cancel the alert.
 //
+// There are TWO entry points, driven by one state machine:
+//   • Dashboard: the full-width "Emergency SOS" bar (#btn-sos).
+//   • Meter: a floating red "SOS" circle (#btn-sos-meter) — this is the ONLY SOS
+//     access for meter-only drivers, who have no Home tab.
+// Both carry the shared `sos-*` classes; every DOM update below targets those
+// classes, so both views stay in lockstep and only one alert can be open at once.
+//
 // Reliability features:
 //   • Retry queue: failed create POSTs are stashed in localStorage and retried
-//     on the 'online' event + every 5 s while still failing.
-//   • Re-attach on boot: GET /api/driver/sos/open lets the dashboard re-discover
-//     an active alert after a tab reload mid-emergency.
+//     on the 'online' event + when background sync fires.
+//   • Re-attach on boot: GET /api/driver/sos/open re-discovers an active alert
+//     after a tab reload mid-emergency.
 //   • Background sync: if the SW supports it, we register a sync tag so a
 //     pending alert eventually goes out even if the tab is closed.
 //
@@ -29,14 +36,18 @@ let sosState = {
   statusPoll:     null,
 };
 
-// ─── DOM helpers ──────────────────────────────────────────────────────────────
-function $sos(id) { return document.getElementById(id); }
+// ─── DOM helpers (class-based so dashboard + meter update together) ─────────────
+function $sosAll(sel)        { return Array.from(document.querySelectorAll(sel)); }
+function sosSetDisplay(sel, d){ $sosAll(sel).forEach((el) => { el.style.display = d; }); }
+function sosSetText(sel, t)  { $sosAll(sel).forEach((el) => { el.textContent = t; }); }
+function sosSetHold(val)     { $sosAll('.sos-trigger').forEach((el) => el.style.setProperty('--sos-hold', val)); }
+function sosResetSub()       { sosSetText('.sos-trigger-sub', 'Press and hold for 2 seconds to alert admin'); }
 
 function setSosIdle() {
-  $sos('btn-sos').style.display          = 'flex';
-  $sos('sos-active-panel').style.display = 'none';
-  $sos('btn-sos-progress').style.width   = '0%';
-  $sos('btn-sos-sub').textContent        = 'Press and hold for 2 seconds to alert admin';
+  sosSetDisplay('.sos-trigger', 'flex');
+  sosSetDisplay('.sos-active-panel', 'none');
+  sosSetHold(0);
+  sosResetSub();
   stopLiveTracking();
   stopStatusPolling();
   hideLocationHelp();
@@ -48,26 +59,24 @@ function setSosActive(alert) {
   sosState.alertId      = alert.id;
   sosState.liveTracking = Boolean(alert.live_tracking);
 
-  $sos('btn-sos').style.display          = 'none';
-  $sos('sos-active-panel').style.display = 'block';
-  $sos('sos-live-toggle').checked        = sosState.liveTracking;
+  sosSetDisplay('.sos-trigger', 'none');
+  sosSetDisplay('.sos-active-panel', 'block');
+  $sosAll('.sos-live-toggle').forEach((t) => { t.checked = sosState.liveTracking; });
 
-  const statusEl = $sos('sos-active-status');
   if (alert.status === 'acknowledged') {
-    statusEl.textContent = 'Acknowledged';
-    statusEl.style.color = '#fbbf24';
-    $sos('sos-active-detail').textContent = 'An admin is handling your alert.';
+    sosSetText('.sos-active-status', 'Acknowledged');
+    $sosAll('.sos-active-status').forEach((el) => { el.style.color = '#fbbf24'; });
+    sosSetText('.sos-active-detail', 'An admin is handling your alert.');
   } else {
-    statusEl.textContent = 'Sent';
-    statusEl.style.color = '#fca5a5';
+    sosSetText('.sos-active-status', 'Sent');
+    $sosAll('.sos-active-status').forEach((el) => { el.style.color = '#fca5a5'; });
   }
 
   const initialAcc = alert.latest_accuracy != null ? Number(alert.latest_accuracy) : null;
   if (alert.latest_lat != null) {
-    $sos('sos-location-status').textContent =
-      `📍 Location shared (±${Math.round(initialAcc || 0)} m)`;
+    sosSetText('.sos-location-status', `📍 Location shared (±${Math.round(initialAcc || 0)} m)`);
   } else {
-    $sos('sos-location-status').textContent = '📍 Locating you…';
+    sosSetText('.sos-location-status', '📍 Locating you…');
   }
 
   if (sosState.liveTracking) startLiveTracking();
@@ -113,11 +122,11 @@ async function checkSosStatus() {
 
   // Surface acknowledgement state if it just flipped
   if (resp.alert.id === sosState.alertId && resp.alert.status === 'acknowledged') {
-    const statusEl = $sos('sos-active-status');
-    if (statusEl && statusEl.textContent !== 'Acknowledged') {
-      statusEl.textContent = 'Acknowledged';
-      statusEl.style.color = '#fbbf24';
-      $sos('sos-active-detail').textContent = 'An admin is handling your alert.';
+    const current = document.querySelector('.sos-active-status');
+    if (current && current.textContent !== 'Acknowledged') {
+      sosSetText('.sos-active-status', 'Acknowledged');
+      $sosAll('.sos-active-status').forEach((el) => { el.style.color = '#fbbf24'; });
+      sosSetText('.sos-active-detail', 'An admin is handling your alert.');
     }
   }
 }
@@ -139,21 +148,16 @@ function getOneShotLocation(timeoutMs = 15000) {
 }
 
 function showLocationDeniedHelp(err) {
-  const help = $sos('sos-location-help');
-  if (help) help.style.display = 'block';
+  sosSetDisplay('.sos-location-help', 'block');
   // PERMISSION_DENIED (1) — site is permanently blocked. POSITION_UNAVAILABLE (2),
   // TIMEOUT (3) — transient, retry usually works.
-  const status = $sos('sos-location-status');
-  if (status) {
-    status.textContent = err?.code === 1
-      ? '📍 Location access denied'
-      : '📍 Location unavailable — please try again';
-  }
+  sosSetText('.sos-location-status', err?.code === 1
+    ? '📍 Location access denied'
+    : '📍 Location unavailable — please try again');
 }
 
 function hideLocationHelp() {
-  const help = $sos('sos-location-help');
-  if (help) help.style.display = 'none';
+  sosSetDisplay('.sos-location-help', 'none');
 }
 
 function startLiveTracking() {
@@ -174,8 +178,8 @@ function startLiveTracking() {
       api(`/api/driver/sos/${sosState.alertId}/location`, {
         method: 'POST', body: JSON.stringify(body),
       }).then(() => {
-        $sos('sos-location-status').textContent =
-          `📍 Live (updated ${new Date().toLocaleTimeString()}, ±${Math.round(body.accuracy)} m)`;
+        sosSetText('.sos-location-status',
+          `📍 Live (updated ${new Date().toLocaleTimeString()}, ±${Math.round(body.accuracy)} m)`);
       }).catch(() => { /* swallow — next tick retries */ });
     },
     (err) => {
@@ -184,8 +188,7 @@ function startLiveTracking() {
       // change so the next fix attempt doesn't loop with another rejection.
       if (err.code === 1) {
         stopLiveTracking();
-        const toggle = $sos('sos-live-toggle');
-        if (toggle) toggle.checked = false;
+        $sosAll('.sos-live-toggle').forEach((t) => { t.checked = false; });
         sosState.liveTracking = false;
         if (sosState.alertId) {
           api(`/api/driver/sos/${sosState.alertId}/live-tracking`, {
@@ -240,7 +243,7 @@ async function flushPendingAlerts() {
 // ─── Fire the alert ───────────────────────────────────────────────────────────
 async function fireSos() {
   // Immediate UI feedback
-  $sos('btn-sos-sub').textContent = 'Sending alert…';
+  sosSetText('.sos-trigger-sub', 'Sending alert…');
 
   // Don't await location — fire alert immediately so help is on the way even
   // if GPS lock takes 20 s.
@@ -262,7 +265,7 @@ async function fireSos() {
       } catch { /* ignore */ }
     }
     showToast('Network issue — alert queued and will retry automatically', 'error', 6000);
-    $sos('btn-sos-sub').textContent = 'Queued — retrying…';
+    sosSetText('.sos-trigger-sub', 'Queued — retrying…');
     return;
   }
 
@@ -285,8 +288,8 @@ async function captureAndShareLocation() {
       await api(`/api/driver/sos/${sosState.alertId}/location`, {
         method: 'POST', body: JSON.stringify(result.coords),
       });
-      $sos('sos-location-status').textContent =
-        `📍 Location shared (±${Math.round(result.coords.accuracy)} m)`;
+      sosSetText('.sos-location-status',
+        `📍 Location shared (±${Math.round(result.coords.accuracy)} m)`);
     } catch { /* swallow — next live update or retry will catch it */ }
     return;
   }
@@ -300,8 +303,7 @@ async function cancelSos() {
   if (!sosState.alertId) return;
   const id = sosState.alertId;
 
-  $sos('btn-sos-cancel').disabled = true;
-  $sos('btn-sos-cancel').textContent = 'Cancelling…';
+  $sosAll('.sos-cancel').forEach((b) => { b.disabled = true; b.textContent = 'Cancelling…'; });
 
   try {
     await api(`/api/driver/sos/${id}/cancel`, { method: 'POST' });
@@ -313,14 +315,12 @@ async function cancelSos() {
       showToast('✅ Admin already resolved your SOS alert', 'success', 4000);
     } else {
       showToast(err.message || 'Could not cancel alert', 'error');
-      $sos('btn-sos-cancel').disabled = false;
-      $sos('btn-sos-cancel').textContent = 'Cancel SOS Alert';
+      $sosAll('.sos-cancel').forEach((b) => { b.disabled = false; b.textContent = 'Cancel SOS Alert'; });
       return;
     }
   }
 
-  $sos('btn-sos-cancel').disabled = false;
-  $sos('btn-sos-cancel').textContent = 'Cancel SOS Alert';
+  $sosAll('.sos-cancel').forEach((b) => { b.disabled = false; b.textContent = 'Cancel SOS Alert'; });
   setSosIdle();
 }
 
@@ -337,11 +337,8 @@ async function bootSos() {
   flushPendingAlerts();
 }
 
-// ─── Hold-to-confirm wiring ───────────────────────────────────────────────────
-(function wireSosButton() {
-  const btn = $sos('btn-sos');
-  if (!btn) return; // defensive — script may load on login screen
-
+// ─── Hold-to-confirm wiring (applied to every .sos-trigger) ────────────────────
+function wireSosTrigger(btn) {
   let holdTimer = null;
   let progressTimer = null;
   let holding = false;
@@ -349,17 +346,17 @@ async function bootSos() {
   function startHold() {
     if (holding || sosState.alertId) return;
     holding = true;
-    $sos('btn-sos-sub').textContent = 'Keep holding to send…';
+    sosSetText('.sos-trigger-sub', 'Keep holding to send…');
 
     const startedAt = Date.now();
     progressTimer = setInterval(() => {
-      const pct = Math.min(100, ((Date.now() - startedAt) / SOS_HOLD_MS) * 100);
-      $sos('btn-sos-progress').style.width = `${pct}%`;
-    }, 80);
+      const pct = Math.min(1, (Date.now() - startedAt) / SOS_HOLD_MS);
+      btn.style.setProperty('--sos-hold', pct);
+    }, 50);
 
     holdTimer = setTimeout(() => {
       clearInterval(progressTimer); progressTimer = null;
-      $sos('btn-sos-progress').style.width = '100%';
+      btn.style.setProperty('--sos-hold', 1);
       if (typeof navigator.vibrate === 'function') navigator.vibrate(80);
       fireSos();
       holding = false;
@@ -371,8 +368,8 @@ async function bootSos() {
     holding = false;
     clearTimeout(holdTimer);   holdTimer = null;
     clearInterval(progressTimer); progressTimer = null;
-    $sos('btn-sos-progress').style.width = '0%';
-    if (!sosState.alertId) $sos('btn-sos-sub').textContent = 'Press and hold for 2 seconds to alert admin';
+    btn.style.setProperty('--sos-hold', 0);
+    if (!sosState.alertId) sosResetSub();
   }
 
   // Pointer events cover mouse + touch + pen without double-firing
@@ -380,31 +377,43 @@ async function bootSos() {
   btn.addEventListener('pointerup',     cancelHold);
   btn.addEventListener('pointerleave',  cancelHold);
   btn.addEventListener('pointercancel', cancelHold);
+}
 
-  $sos('btn-sos-cancel').addEventListener('click', cancelSos);
+(function wireSos() {
+  const triggers = $sosAll('.sos-trigger');
+  if (!triggers.length) return; // defensive — script may load on a screen with no SOS UI
+  triggers.forEach(wireSosTrigger);
 
-  $sos('btn-sos-retry-location')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true; btn.textContent = 'Requesting location…';
-    await captureAndShareLocation();
-    btn.disabled = false; btn.textContent = 'Try sharing location again';
-  });
+  $sosAll('.sos-cancel').forEach((b) => b.addEventListener('click', cancelSos));
 
-  $sos('sos-live-toggle').addEventListener('change', async (e) => {
-    const enabled = e.target.checked;
-    if (!sosState.alertId) return;
-    try {
-      await api(`/api/driver/sos/${sosState.alertId}/live-tracking`, {
-        method: 'POST', body: JSON.stringify({ enabled }),
-      });
-      sosState.liveTracking = enabled;
-      if (enabled) startLiveTracking();
-      else stopLiveTracking();
-    } catch (err) {
-      e.target.checked = !enabled;
-      showToast(err.message || 'Could not toggle live tracking', 'error');
-    }
-  });
+  $sosAll('.sos-retry-location').forEach((b) =>
+    b.addEventListener('click', async (e) => {
+      const el = e.currentTarget;
+      el.disabled = true; el.textContent = 'Requesting location…';
+      await captureAndShareLocation();
+      el.disabled = false; el.textContent = 'Try sharing location again';
+    }),
+  );
+
+  $sosAll('.sos-live-toggle').forEach((toggle) =>
+    toggle.addEventListener('change', async (e) => {
+      const enabled = e.target.checked;
+      if (!sosState.alertId) return;
+      try {
+        await api(`/api/driver/sos/${sosState.alertId}/live-tracking`, {
+          method: 'POST', body: JSON.stringify({ enabled }),
+        });
+        sosState.liveTracking = enabled;
+        // Keep every live-toggle in sync (dashboard + meter)
+        $sosAll('.sos-live-toggle').forEach((t) => { t.checked = enabled; });
+        if (enabled) startLiveTracking();
+        else stopLiveTracking();
+      } catch (err) {
+        e.target.checked = !enabled;
+        showToast(err.message || 'Could not toggle live tracking', 'error');
+      }
+    }),
+  );
 
   // Retry queued alerts when we come back online
   window.addEventListener('online', flushPendingAlerts);

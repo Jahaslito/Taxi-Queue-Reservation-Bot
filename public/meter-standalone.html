@@ -463,6 +463,33 @@
     .switch input:checked + span { background: rgba(0,194,212,0.25); border-color: var(--teal); }
     .switch input:checked + span::after { transform: translateX(20px); background: var(--teal); }
 
+    /* Passenger fare display (full-screen) */
+    #m-passenger {
+      position: fixed; inset: 0; background: var(--navy, #0a0e1a); z-index: 1200;
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px; text-align: center;
+    }
+    #m-passenger.open { display: flex; }
+    #m-passenger .mp-lbl { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+    #m-passenger .mp-total { font-family: 'DM Sans', sans-serif; font-weight: 800; font-size: clamp(64px, 18vw, 180px); color: var(--teal); line-height: 1; }
+    #m-passenger .mp-sub { font-size: 16px; color: var(--muted2); margin-top: 16px; }
+    #m-passenger .mp-close { margin-top: 38px; min-width: 160px; }
+
+    /* Printable receipt — hidden on screen; only it prints */
+    #m-receipt { display: none; }
+    @media print {
+      body.printing-receipt { background: #fff !important; }
+      body.printing-receipt > *:not(#m-receipt) { display: none !important; }
+      body.printing-receipt #m-receipt { display: block !important; }
+      #m-receipt { color: #000; font-family: 'DM Sans', system-ui, sans-serif; padding: 24px; }
+      #m-receipt .rcpt-title { font-size: 20px; margin: 0 0 2px; }
+      #m-receipt .rcpt-sub { font-size: 12px; color: #555; margin-bottom: 16px; }
+      #m-receipt .rcpt-tbl { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+      #m-receipt .rcpt-tbl td { padding: 5px 0; font-size: 13px; border-bottom: 1px solid #eee; vertical-align: top; }
+      #m-receipt .rcpt-total td { font-weight: 800; font-size: 16px; border-top: 2px solid #000; border-bottom: none; padding-top: 10px; }
+      #m-receipt .rcpt-foot { font-size: 11px; color: #555; margin-top: 10px; line-height: 1.5; }
+    }
+
     /* ── Toast ── */
     .toast {
       position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%) translateY(20px);
@@ -627,7 +654,8 @@
   <button class="btn-airport" id="m-btn-airport" disabled>Add Airport Access Fee</button>
 
   <!-- Trip history -->
-  <button class="btn btn-ghost" id="m-btn-history" style="margin-bottom:16px;">📋 Trip History</button>
+  <button class="btn btn-ghost" id="m-btn-history" style="margin-bottom:12px;">📋 Trip History</button>
+  <button class="btn btn-ghost" id="m-btn-passenger" style="margin-bottom:16px;">👁 Passenger View</button>
 
   <!-- Rates -->
   <div class="section-label">Rates of fare</div>
@@ -648,6 +676,23 @@
       <label for="m-airport-fee">Airport fee ($)</label>
       <input type="number" id="m-airport-fee" inputmode="decimal" min="0" max="2.98" step="0.01" value="2.98" />
     </div>
+  </div>
+
+  <!-- Inspection — Wait Time ON/OFF for the §2.2(e) one-mile measured-course test.
+       OFF makes the meter bill distance only (any speed); ON is normal operation. -->
+  <div class="section-label">Inspection</div>
+  <div class="test-toggle-row">
+    <div>
+      <div class="tt-label">Wait time</div>
+      <div class="tt-sub">Turn off for a measured-course test — the meter bills distance only, with no waiting charges.</div>
+    </div>
+    <label class="switch" style="position:relative;display:inline-block;width:48px;height:28px;flex-shrink:0;">
+      <input type="checkbox" id="m-waittime-toggle" checked style="opacity:0;width:0;height:0;" />
+      <span style="position:absolute;inset:0;background:var(--card2);border:1px solid var(--border);border-radius:999px;cursor:pointer;"></span>
+    </label>
+  </div>
+  <div id="m-waittime-banner" style="display:none;background:rgba(245,166,35,0.12);border:1px solid rgba(245,166,35,0.45);border-radius:12px;padding:11px 14px;margin:4px 0 8px;font-size:12.5px;line-height:1.45;color:var(--amber);">
+    ⚠️ <strong>Wait time is OFF</strong> — billing distance only (measured-course test). Turn it back on for normal fares.
   </div>
 
   <!-- Test mode (admin presentation only — removed from the driver meter) -->
@@ -673,7 +718,18 @@
       Start the meter, then drag the slider to watch the fare build.
     </div>
   </div>
+
+  <!-- Software version (inspection) -->
+  <div id="m-version" style="text-align:center;font-size:11px;color:var(--muted);margin-top:18px;letter-spacing:0.04em;">Soft Meter</div>
 </div>
+
+  <!-- Passenger fare display (full-screen, read-only) -->
+  <div id="m-passenger">
+    <div class="mp-lbl">Total Fare (USD)</div>
+    <div class="mp-total" id="m-passenger-total">$0.00</div>
+    <div class="mp-sub" id="m-passenger-sub">Ready</div>
+    <button class="btn btn-primary mp-close" id="m-passenger-close">Done</button>
+  </div>
 
   <div class="modal-overlay" id="meter-history-modal">
   <div class="modal" style="max-width:480px;width:100%;padding:0;max-height:88vh;display:flex;flex-direction:column;">
@@ -737,7 +793,7 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="/js/driver/meter.controller.js?v=59"></script>
+  <script src="/js/driver/meter.controller.js?v=65"></script>
   <script>
     (function () {
       if (window.initMeter) window.initMeter();

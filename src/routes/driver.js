@@ -1,17 +1,20 @@
 const { Router } = require('express');
-const { body }   = require('express-validator');
+const { body, query } = require('express-validator');
 
 const { authenticateDriver }    = require('../middleware/auth');
 const { apiLimiter }            = require('../middleware/rateLimiter');
 const requireSubscription       = require('../middleware/requireSubscription');
 const requireMeterAccess        = require('../middleware/requireMeterAccess');
+const requireQueueAccess        = require('../middleware/requireQueueAccess');
 const validate                  = require('../middleware/validate');
 const { getProfile, updateProfile, getLogs, getTodayStatus, triggerSelf, removeFromQueue, removeFromRedZone } = require('../controllers/driverController');
 const sosController             = require('../controllers/sosController');
 const driverPushController      = require('../controllers/driverPushController');
 const driverMessagesController  = require('../controllers/driverMessagesController');
 const meterTripController       = require('../controllers/meterTripController');
+const meterRatesController      = require('../controllers/meterRatesController');
 const meterSubscriptionController = require('../controllers/meterSubscriptionController');
+const queueSubscriptionController = require('../controllers/queueSubscriptionController');
 
 const router = Router();
 
@@ -68,11 +71,17 @@ router.put(
   updateProfile,
 );
 
-router.get('/logs',          getLogs);
-router.get('/status/today',  getTodayStatus);
-router.post('/trigger',      triggerSelf);
-router.post('/remove-queue',   removeFromQueue);
-router.post('/redzone-remove', removeFromRedZone);
+// Queue/bot routes — require the QUEUE service (requireQueueAccess), so a
+// meter-only subscriber (active sub, no queue item) is correctly locked out of
+// queue features even though requireSubscription passes. Note: PUT /profile above
+// is intentionally NOT gated here — meter-only drivers still change their name /
+// password there, and any schedule fields they set are harmless (the bot gates on
+// queue_access via Driver.gateServiceableStatus).
+router.get('/logs',            requireQueueAccess, getLogs);
+router.get('/status/today',    requireQueueAccess, getTodayStatus);
+router.post('/trigger',        requireQueueAccess, triggerSelf);
+router.post('/remove-queue',   requireQueueAccess, removeFromQueue);
+router.post('/redzone-remove', requireQueueAccess, removeFromRedZone);
 
 // Dispatch push notifications — opt-in per device.
 router.get( '/push/config',       driverPushController.config);
@@ -84,6 +93,12 @@ router.post('/push/unsubscribe',  driverPushController.unsubscribe);
 // DO require an active main subscription (requireSubscription, above).
 router.post('/meter/subscribe', meterSubscriptionController.subscribe);
 router.post('/meter/cancel',    meterSubscriptionController.cancel);
+
+// Queue Management service — add / drop queue on an existing subscription (the
+// mirror of the meter routes). NOT behind requireQueueAccess (you subscribe
+// precisely because you lack it), but behind requireSubscription (above).
+router.post('/queue/subscribe', queueSubscriptionController.subscribe);
+router.post('/queue/cancel',    queueSubscriptionController.cancel);
 
 // Taxi-meter trip history. Gated by requireMeterAccess — the meter is a paid
 // add-on. Writes are idempotent on client_trip_id so an offline-queued trip can
@@ -110,5 +125,51 @@ router.post(
 );
 router.get('/meter/trips',       requireMeterAccess, meterTripController.list);
 router.get('/meter/trips/years', requireMeterAccess, meterTripController.years);
+
+// Current rates of fare (admin-managed). The meter runs off these — read-only to
+// the driver. Gated like the rest of the meter (a paid feature).
+router.get('/meter/rates',       requireMeterAccess, meterRatesController.getForDriver);
+
+// Address autocomplete for the estimate's From/To boxes (suggest → retrieve).
+router.get(
+  '/meter/geocode-suggest',
+  requireMeterAccess,
+  [
+    query('q').isString().trim().isLength({ min: 1, max: 200 }),
+    query('session').optional().isString().trim().isLength({ max: 64 }),
+    query('lat').optional().isFloat({ min: -90,  max: 90  }),
+    query('lng').optional().isFloat({ min: -180, max: 180 }),
+  ],
+  validate,
+  meterTripController.geocodeSuggest,
+);
+router.get(
+  '/meter/geocode-retrieve',
+  requireMeterAccess,
+  [
+    query('id').isString().trim().isLength({ min: 1, max: 200 }),
+    query('session').optional().isString().trim().isLength({ max: 64 }),
+  ],
+  validate,
+  meterTripController.geocodeRetrieve,
+);
+
+// Upfront fare estimate — resolve a FROM and a TO point (coords or text) + route.
+router.get(
+  '/meter/estimate',
+  requireMeterAccess,
+  [
+    query('from').optional().isString().trim().isLength({ max: 200 }),
+    query('to').optional().isString().trim().isLength({ max: 200 }),
+    query('fromLat').optional().isFloat({ min: -90,  max: 90  }),
+    query('fromLng').optional().isFloat({ min: -180, max: 180 }),
+    query('toLat').optional().isFloat({ min: -90,  max: 90  }),
+    query('toLng').optional().isFloat({ min: -180, max: 180 }),
+    query('lat').optional().isFloat({ min: -90,  max: 90  }),
+    query('lng').optional().isFloat({ min: -180, max: 180 }),
+  ],
+  validate,
+  meterTripController.estimate,
+);
 
 module.exports = router;

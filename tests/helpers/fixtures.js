@@ -72,6 +72,11 @@ async function createDriver(overrides = {}) {
     // by requireMeterAccess. Tests that exercise the paywall override this to
     // false (createDriver({ meter_access: false })).
     meter_access:        true,
+    // Default test drivers to the queue service too, so queue/bot routes aren't
+    // gated by requireQueueAccess and the scheduler services them — mirrors the
+    // migration back-fill (every live subscriber already had queue). Meter-only
+    // tests override this to false (createDriver({ queue_access: false })).
+    queue_access:        true,
   };
 
   // Strip helper keys that are not real columns before inserting

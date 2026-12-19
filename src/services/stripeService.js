@@ -120,9 +120,9 @@ function skipTrialConfig(nowSec, pauseUntilSec) {
  *
  * See `trialConfig` / `skipTrialConfig` above for the pause-window behavior.
  */
-async function createCheckoutSession({ customerId, driverId, successUrl, cancelUrl, skipTrial = false }) {
-  const priceId = process.env.STRIPE_PRICE_ID;
-  if (!priceId) throw new Error('STRIPE_PRICE_ID is not set');
+async function createCheckoutSession({ customerId, driverId, successUrl, cancelUrl, skipTrial = false, services = ['queue'] }) {
+  const lineItems = buildLineItems(services);
+  if (!lineItems.length) throw new Error('createCheckoutSession: no valid services selected');
 
   const pauseUntilSec = parseInt(process.env.STRIPE_PAUSE_UNTIL ?? '0', 10);
   const nowSec        = Math.floor(Date.now() / 1000);
@@ -135,7 +135,7 @@ async function createCheckoutSession({ customerId, driverId, successUrl, cancelU
     customer:             customerId,
     payment_method_types: ['card'],
     mode:                 'subscription',
-    line_items:           [{ price: priceId, quantity: 1 }],
+    line_items:           lineItems,
     // Omitted entirely when skipTrial has nothing to defer → charge at checkout.
     ...(subscriptionData ? { subscription_data: subscriptionData } : {}),
     success_url:          successUrl || `${appUrl}/?billing=success`,
@@ -501,6 +501,32 @@ function meterPriceId() {
   return process.env.STRIPE_METER_PRICE_ID || null;
 }
 
+/** The queue-management plan price ($16/mo). Read at call-time (env authority). */
+function queuePriceId() {
+  return process.env.STRIPE_PRICE_ID || null;
+}
+
+/** Map a service key ('queue' | 'meter') to its configured Stripe price id. */
+function priceIdForService(service) {
+  if (service === 'queue') return queuePriceId();
+  if (service === 'meter') return meterPriceId();
+  return null;
+}
+
+/**
+ * Build Checkout line_items from a list of service keys (['queue'], ['meter'],
+ * or both). Deduped and order-preserving. Throws if a selected service has no
+ * configured price, so a misconfiguration surfaces instead of a half-built sub.
+ */
+function buildLineItems(services) {
+  const keys = [...new Set((services || []).filter(Boolean))];
+  return keys.map((svc) => {
+    const price = priceIdForService(svc);
+    if (!price) throw new Error(`No Stripe price configured for service "${svc}"`);
+    return { price, quantity: 1 };
+  });
+}
+
 /**
  * Does this subscription object carry the meter add-on price as a line item?
  * `sub.items.data` is included by default on retrieved/listed subscriptions and
@@ -508,19 +534,25 @@ function meterPriceId() {
  * sub has at most the plan + the meter item, well within that).
  * Pure / no I/O — exported for unit testing via `_subscriptionHasMeter`.
  */
-function subscriptionHasMeter(sub) {
-  const priceId = meterPriceId();
+function subscriptionHasItem(sub, priceId) {
   if (!priceId || !sub || !sub.items || !Array.isArray(sub.items.data)) return false;
   return sub.items.data.some((it) => it && it.price && it.price.id === priceId);
 }
 
-/** The subscription-item id of the meter add-on on a subscription, or null. */
-function meterItemId(sub) {
-  const priceId = meterPriceId();
+/** The subscription-item id for a given price on a subscription, or null. */
+function subscriptionItemId(sub, priceId) {
   if (!priceId || !sub || !sub.items || !Array.isArray(sub.items.data)) return null;
   const it = sub.items.data.find((i) => i && i.price && i.price.id === priceId);
   return it ? it.id : null;
 }
+
+function subscriptionHasMeter(sub) { return subscriptionHasItem(sub, meterPriceId()); }
+function subscriptionHasQueue(sub) { return subscriptionHasItem(sub, queuePriceId()); }
+
+/** The subscription-item id of the meter add-on on a subscription, or null. */
+function meterItemId(sub) { return subscriptionItemId(sub, meterPriceId()); }
+/** The subscription-item id of the queue plan on a subscription, or null. */
+function queueItemId(sub) { return subscriptionItemId(sub, queuePriceId()); }
 
 /**
  * Add the meter add-on as a line item on an EXISTING subscription, invoicing +
@@ -544,14 +576,13 @@ function meterItemId(sub) {
  * payment_intent expanded) is only a belt-and-suspenders signal for the caller;
  * with error_if_incomplete a returned call already means the charge settled.
  */
-async function addMeterItem(subscriptionId) {
-  const stripe  = getStripe();
-  const priceId = meterPriceId();
-  if (!priceId)        throw new Error('STRIPE_METER_PRICE_ID is not set');
-  if (!subscriptionId) throw new Error('addMeterItem: subscriptionId required');
+async function addServiceItem(subscriptionId, priceId) {
+  const stripe = getStripe();
+  if (!priceId)        throw new Error('addServiceItem: price id is not set');
+  if (!subscriptionId) throw new Error('addServiceItem: subscriptionId required');
 
   const current = await stripe.subscriptions.retrieve(subscriptionId);
-  if (subscriptionHasMeter(current)) {
+  if (subscriptionHasItem(current, priceId)) {
     return { subscription: current, invoice: null, added: false };
   }
 
@@ -573,6 +604,20 @@ async function addMeterItem(subscriptionId) {
   return { subscription, invoice, added: true };
 }
 
+/** Add the meter add-on item, charging the prorated amount on the card on file. */
+async function addMeterItem(subscriptionId) {
+  const priceId = meterPriceId();
+  if (!priceId) throw new Error('STRIPE_METER_PRICE_ID is not set');
+  return addServiceItem(subscriptionId, priceId);
+}
+
+/** Add the queue-management plan item, charging the prorated amount now. */
+async function addQueueItem(subscriptionId) {
+  const priceId = queuePriceId();
+  if (!priceId) throw new Error('STRIPE_PRICE_ID is not set');
+  return addServiceItem(subscriptionId, priceId);
+}
+
 /**
  * Remove the meter add-on item from a subscription (driver cancelled the add-on,
  * or we're rolling back a charge that didn't settle). The plan item always
@@ -581,17 +626,36 @@ async function addMeterItem(subscriptionId) {
  * nothing because nothing was successfully collected, and a voluntary cancel
  * simply keeps the time already paid. Idempotent (removed:false if absent).
  */
-async function removeMeterItem(subscriptionId, { prorate = false } = {}) {
+async function removeServiceItem(subscriptionId, priceId, { prorate = false } = {}) {
   const stripe  = getStripe();
   const current = await stripe.subscriptions.retrieve(subscriptionId);
-  const itemId  = meterItemId(current);
-  if (!itemId) return { subscription: current, removed: false };
+  const items   = (current.items && Array.isArray(current.items.data)) ? current.items.data : [];
+  const target  = items.find((i) => i && i.price && i.price.id === priceId);
+  if (!target) return { subscription: current, removed: false, canceled: false };
 
-  await stripe.subscriptionItems.del(itemId, {
+  // Stripe forbids an empty subscription, and a driver dropping their ONLY
+  // service means they want to stop paying — cancel the whole subscription
+  // instead of trying to delete the last remaining item.
+  if (items.length <= 1) {
+    const canceled = await stripe.subscriptions.cancel(subscriptionId);
+    return { subscription: canceled, removed: true, canceled: true };
+  }
+
+  await stripe.subscriptionItems.del(target.id, {
     proration_behavior: prorate ? 'create_prorations' : 'none',
   });
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-  return { subscription, removed: true };
+  return { subscription, removed: true, canceled: false };
+}
+
+/** Remove the meter add-on item (or cancel the sub if it's the only service). */
+async function removeMeterItem(subscriptionId, { prorate = false } = {}) {
+  return removeServiceItem(subscriptionId, meterPriceId(), { prorate });
+}
+
+/** Remove the queue plan item (or cancel the sub if it's the only service). */
+async function removeQueueItem(subscriptionId, { prorate = false } = {}) {
+  return removeServiceItem(subscriptionId, queuePriceId(), { prorate });
 }
 
 /** Void an open (unpaid) invoice — used to clean up a meter proration charge
@@ -626,12 +690,19 @@ module.exports = {
   resumeSubscription,
   scheduleCancelAtPeriodEnd,
   constructWebhookEvent,
-  // Taxi Meter add-on
+  // Queue + Meter services (per-line-item)
   meterPriceId,
+  queuePriceId,
+  priceIdForService,
+  subscriptionHasItem,
   subscriptionHasMeter,
+  subscriptionHasQueue,
   meterItemId,
+  queueItemId,
   addMeterItem,
+  addQueueItem,
   removeMeterItem,
+  removeQueueItem,
   voidInvoice,
   // Exported for unit testing — not called by route handlers.
   _trialConfig:              trialConfig,
@@ -639,4 +710,5 @@ module.exports = {
   _pickRelevantSubscription: pickRelevantSubscription,
   _formatDeclineReason:      formatDeclineReason,
   _subscriptionHasMeter:     subscriptionHasMeter,
+  _subscriptionHasQueue:     subscriptionHasQueue,
 };

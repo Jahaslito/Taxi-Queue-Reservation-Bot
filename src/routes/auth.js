@@ -3,6 +3,7 @@ const { body }   = require('express-validator');
 
 const { loginLimiter }           = require('../middleware/rateLimiter');
 const { authenticateDriver }     = require('../middleware/auth');
+const { auditLogin }             = require('../middleware/loginAudit');
 const validate                   = require('../middleware/validate');
 const {
   registerDriver,
@@ -30,9 +31,11 @@ router.post(
   [
     body('name').trim().notEmpty().withMessage('Name is required'),
     body('appPassword').notEmpty().withMessage('App password is required'),
-    body('sanUsername').trim().notEmpty().withMessage('SAN username is required'),
-    body('sanPassword').notEmpty().withMessage('SAN password is required'),
-    body('vehicleNumber').trim().notEmpty().withMessage('Vehicle number is required'),
+    // SAN fields are conditionally required (queue signups) — enforced in the
+    // controller, which knows the chosen services. Meter-only signups omit them.
+    body('sanUsername').optional({ checkFalsy: true }).trim(),
+    body('sanPassword').optional({ checkFalsy: true }),
+    body('vehicleNumber').optional({ checkFalsy: true }).trim(),
     // Schedule is configured after registration (time-based OR position-based)
     // via the dashboard, so these fields are optional here. The registration
     // endpoint just creates the account with no schedule set.
@@ -67,8 +70,12 @@ router.post(
 );
 
 // ─── Driver login ─────────────────────────────────────────────────────────────
+// auditLogin goes FIRST so the Login Activity log also sees attempts the
+// limiter (429) or validator (400) reject. It records after the response is
+// sent and can't change it.
 router.post(
   '/driver/login',
+  auditLogin('driver'),
   loginLimiter,
   [
     body('appPassword').notEmpty().withMessage('Password is required'),
@@ -81,6 +88,7 @@ router.post(
 // ─── Admin login ──────────────────────────────────────────────────────────────
 router.post(
   '/admin/login',
+  auditLogin('admin'),
   loginLimiter,
   [
     body('username').trim().notEmpty().withMessage('Username is required'),

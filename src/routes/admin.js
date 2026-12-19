@@ -9,9 +9,12 @@ const { triggerLimiter, apiLimiter, broadcastLimiter } = require('../middleware/
 const validate               = require('../middleware/validate');
 const adminController        = require('../controllers/adminController');
 const adminMeterController   = require('../controllers/adminMeterController');
+const meterRatesController   = require('../controllers/meterRatesController');
 const sosController          = require('../controllers/sosController');
 const adminMessagesController = require('../controllers/adminMessagesController');
 const insuranceController    = require('../controllers/insuranceController');
+const loginEventsController  = require('../controllers/loginEventsController');
+const LoginEvent             = require('../models/LoginEvent');
 const InsuranceDocument      = require('../models/InsuranceDocument');
 
 // ─── Insurance document uploads (multipart → disk, metadata in DB) ─────────────
@@ -108,6 +111,13 @@ router.post(
   validate,
   adminMessagesController.broadcast,
 );
+
+// ─── Meter rates of fare (admin-managed) ───────────────────────────────────────
+// Super-admin only (insurance role is already confined to /insurance/* + /me).
+// When MTS updates its approved maximums, the admin edits them here and every
+// driver's meter picks up the change.
+router.get('/meter/rates', meterRatesController.adminGet);
+router.put('/meter/rates', meterRatesController.adminUpdate);
 
 router.get('/stats', adminController.getStats);
 
@@ -323,6 +333,27 @@ router.get(
   validate,
   adminController.getLogs,
 );
+
+// ─── Login Activity — every driver/admin login attempt ─────────────────────────
+// Read-only, super_admin only (restrictInsuranceRole above 403's the insurance
+// role). Server-side search (q), filters and pagination, newest first.
+router.get(
+  '/login-events',
+  [
+    query('limit').optional().isInt({ min: 1, max: 200 }).toInt(),
+    query('offset').optional().isInt({ min: 0 }).toInt(),
+    query('q').optional().trim().isLength({ max: 120 }),
+    query('result').optional({ checkFalsy: true }).isIn(['success', 'failed']).withMessage('result must be "success" or "failed"'),
+    query('type').optional({ checkFalsy: true }).isIn(LoginEvent.ACCOUNT_TYPES).withMessage('Invalid account type'),
+    query('reason').optional({ checkFalsy: true }).isIn(LoginEvent.REASONS).withMessage('Invalid failure reason'),
+    query('country').optional({ checkFalsy: true }).matches(/^[A-Za-z0-9]{2}$/).withMessage('country must be a 2-letter code'),
+    query('from').optional({ checkFalsy: true }).isDate({ format: 'YYYY-MM-DD', strictMode: true }).withMessage('from must be YYYY-MM-DD'),
+    query('to').optional({ checkFalsy: true }).isDate({ format: 'YYYY-MM-DD', strictMode: true }).withMessage('to must be YYYY-MM-DD'),
+  ],
+  validate,
+  loginEventsController.list,
+);
+router.get('/login-events/countries', loginEventsController.countries);
 
 // ─── Taxi Meter — trip history across all drivers ──────────────────────────────
 // Read-only. super_admin only (restrictInsuranceRole above 403's the insurance

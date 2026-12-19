@@ -132,6 +132,37 @@ describe('POST /api/auth/driver/register', () => {
 
     expect(res.status).toBe(409);
   });
+
+  // ─── Meter-only signup (no SAN eDispatch credentials) ───────────────────
+  test('meter-only signup succeeds (201) without SAN fields; SAN columns null; no queue_access; SAN verify not called', async () => {
+    botService.verifyCredentials.mockClear();
+    const res = await request(app)
+      .post('/api/auth/driver/register')
+      .send({ name: 'Meter Only', appPassword: 'securepassword', email: 'meteronly@example.com', services: ['meter'] });
+
+    expect(res.status).toBe(201);
+    const row = await db('drivers').where({ id: res.body.driver.id }).first();
+    expect(row.san_username).toBeNull();
+    expect(row.san_password).toBeNull();
+    expect(row.vehicle_number).toBeNull();
+    expect(row.queue_access).toBe(false);
+    expect(botService.verifyCredentials).not.toHaveBeenCalled(); // no SAN login to test
+  });
+
+  test('meter-only accepts services as a comma string too', async () => {
+    const res = await request(app)
+      .post('/api/auth/driver/register')
+      .send({ name: 'Meter Two', appPassword: 'securepassword', email: 'meter2@example.com', services: 'meter' });
+    expect(res.status).toBe(201);
+  });
+
+  test('"both" signup still requires SAN fields (400 when missing)', async () => {
+    const res = await request(app)
+      .post('/api/auth/driver/register')
+      .send({ name: 'Both X', appPassword: 'securepassword', email: 'bothx@example.com', services: ['queue', 'meter'] });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/SAN eDispatch/i);
+  });
 });
 
 // ─── POST /api/auth/verify-san (public credential test) ─────────────────────

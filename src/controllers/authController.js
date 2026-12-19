@@ -7,6 +7,7 @@ const { generateToken } = require('../middleware/auth');
 const { nodeEnv, appUrl: APP_URL_ENV } = require('../config/env');
 const { sendVerificationEmail, sendPasswordResetEmail, APP_URL } = require('../services/emailService');
 const stripeService     = require('../services/stripeService');
+const { noteLogin }     = require('../middleware/loginAudit');
 
 // ─── Token helpers ────────────────────────────────────────────────────────────
 function makeToken()  { return crypto.randomBytes(32).toString('hex'); }
@@ -54,6 +55,12 @@ async function registerDriver(req, res, next) {
     const { name, phone, appPassword, sanUsername, sanPassword, vehicleNumber, scheduledTime, scheduledDays, daySchedules, smsOptIn } = req.body;
     const email = req.body.email ? req.body.email.toLowerCase().trim() : null;
 
+    // Which service(s) the driver picked at the top of registration. Queue signups
+    // need SAN eDispatch credentials; a meter-only signup has no SAN login/cab and
+    // supplies none.
+    const services   = normalizeServices(req.body.services);
+    const wantsQueue = services.includes('queue');
+
     if (email) {
       const existing = await Driver.findByEmail(email);
       if (existing) {
@@ -63,29 +70,43 @@ async function registerDriver(req, res, next) {
       }
     }
 
-    const existingVehicle = await Driver.findByVehicleNumber(vehicleNumber);
-    if (existingVehicle) {
-      const err = new Error('Vehicle number already registered');
-      err.statusCode = 409;
+    // Queue signups must supply SAN eDispatch credentials + a vehicle number;
+    // meter-only signups don't use the SAN queue, so those fields are skipped.
+    if (wantsQueue && (!sanUsername || !sanPassword || !vehicleNumber)) {
+      const err = new Error('SAN eDispatch username, password and vehicle number are required for Queue Management.');
+      err.statusCode = 400;
       throw err;
+    }
+
+    // Vehicle-number uniqueness only applies when one was supplied (queue signups).
+    if (vehicleNumber) {
+      const existingVehicle = await Driver.findByVehicleNumber(vehicleNumber);
+      if (existingVehicle) {
+        const err = new Error('Vehicle number already registered');
+        err.statusCode = 409;
+        throw err;
+      }
     }
 
     // Authoritative SAN credential check — the client gates the Register button
     // on this same test, but never trust the client. A confirmed rejection
     // blocks signup (no point creating an account the bot can never log into);
     // an unreachable SAN does NOT block (don't strand a real driver over our own
-    // connectivity blip — they can fix/verify later from the dashboard).
-    try {
-      const { verifyCredentials } = require('../services/botService');
-      const check = await verifyCredentials({ sanUsername, sanPassword, vehicleNumber });
-      if (check.verified === false) {
-        const err = new Error('SAN eDispatch rejected these credentials — check your username and password.');
-        err.statusCode = 400;
-        throw err;
+    // connectivity blip — they can fix/verify later from the dashboard). Skipped
+    // entirely for a meter-only signup (no SAN login to check).
+    if (wantsQueue) {
+      try {
+        const { verifyCredentials } = require('../services/botService');
+        const check = await verifyCredentials({ sanUsername, sanPassword, vehicleNumber });
+        if (check.verified === false) {
+          const err = new Error('SAN eDispatch rejected these credentials — check your username and password.');
+          err.statusCode = 400;
+          throw err;
+        }
+      } catch (err) {
+        if (err.statusCode) throw err; // our 400 above — propagate
+        console.warn('[Auth] SAN verify could not run during registration:', err.message); // unreachable → allow
       }
-    } catch (err) {
-      if (err.statusCode) throw err; // our 400 above — propagate
-      console.warn('[Auth] SAN verify could not run during registration:', err.message); // unreachable → allow
     }
 
     // Schedule fields are configured after registration via the dashboard
@@ -116,9 +137,9 @@ async function registerDriver(req, res, next) {
       phone:                          phone        || null,
       email:                          email        || null,
       app_password:                   await bcrypt.hash(appPassword, 10),
-      san_username:                   sanUsername,
-      san_password:                   encrypt(sanPassword),
-      vehicle_number:                 vehicleNumber,
+      san_username:                   wantsQueue ? sanUsername : null,
+      san_password:                   wantsQueue ? encrypt(sanPassword) : null,
+      vehicle_number:                 wantsQueue ? vehicleNumber : null,
       scheduled_time:                 scheduledTime || null,
       scheduled_days:                 scheduledTime ? (scheduledDays || '0,1,2,3,4,5,6') : null,
       day_schedules:                  daySchedulesJson,
@@ -158,6 +179,9 @@ async function loginDriver(req, res, next) {
 
     const passwordMatch = driver && await bcrypt.compare(appPassword, driver.app_password);
     if (!driver || !passwordMatch) {
+      noteLogin(res, driver
+        ? { accountId: driver.id, reason: 'bad_password' }
+        : { reason: 'unknown_account' });
       const err = new Error('Invalid credentials');
       err.statusCode = 401;
       throw err;
@@ -174,12 +198,14 @@ async function loginDriver(req, res, next) {
     // billing screen until they pay.
     if (!driver.is_active && !driver.card_required_by) {
       console.log(`[Auth] Login blocked — driver ${driver.id} (#${driver.vehicle_number}) is inactive`);
+      noteLogin(res, { accountId: driver.id, reason: 'inactive' });
       return res.status(403).json({
         error: 'Your account is inactive. Please contact the admin to reactivate it.',
         accountInactive: true,
       });
     }
 
+    noteLogin(res, { accountId: driver.id });
     const token = generateToken(driver.id, 'driver');
     const { app_password, san_password, ...safeDriver } = driver;
     res.cookie('token', token, { ...COOKIE_OPTS, maxAge: 30 * 24 * 60 * 60 * 1000 });
@@ -197,11 +223,15 @@ async function loginAdmin(req, res, next) {
     const passwordMatch = admin && await bcrypt.compare(password, admin.password_hash);
 
     if (!admin || !passwordMatch) {
+      noteLogin(res, admin
+        ? { accountId: admin.id, reason: 'bad_password' }
+        : { reason: 'unknown_account' });
       const err = new Error('Invalid admin credentials');
       err.statusCode = 401;
       throw err;
     }
 
+    noteLogin(res, { accountId: admin.id });
     const token = generateToken(admin.id, 'admin', '7d');
     res.cookie('token', token, { ...COOKIE_OPTS, maxAge: 7 * 24 * 60 * 60 * 1000 });
     res.json({ admin: { id: admin.id, username: admin.username, role: admin.role || 'super_admin' } });
@@ -379,13 +409,16 @@ async function syncSubscriptionFromStripe(driver) {
   }
 
   const isLive = ['active', 'trialing'].includes(sub.status);
-  // Meter add-on access is derived from Stripe truth: the live subscription must
-  // carry the meter price as a line item. A lapsed/canceled sub ⇒ no access.
+  // Service access is derived from Stripe truth: the live subscription must carry
+  // that service's price as a line item. A lapsed/canceled sub ⇒ no access to
+  // either. Queue and meter are independent line items now.
   const meterAccess = isLive && stripeService.subscriptionHasMeter(sub);
+  const queueAccess = isLive && stripeService.subscriptionHasQueue(sub);
   await Driver.update(driver.id, {
     stripe_subscription_id: sub.id,
     subscription_status:    sub.status,
     meter_access:           meterAccess,
+    queue_access:           queueAccess,
     trial_ends_at:          sub.trial_end ? new Date(sub.trial_end * 1000) : null,
     subscription_cancel_at: (sub.cancel_at_period_end && sub.cancel_at)
       ? new Date(sub.cancel_at * 1000)
@@ -421,6 +454,19 @@ async function syncSubscription(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+// Validate the service selection from the registration / checkout request down
+// to the two sellable services. Unknown or empty input defaults to ['queue'] so
+// an older client that doesn't send `services` behaves exactly as before.
+const SELLABLE_SERVICES = ['queue', 'meter'];
+function normalizeServices(input) {
+  const arr = Array.isArray(input)
+    ? input
+    : (typeof input === 'string' ? input.split(',') : []);
+  const picked = [...new Set(arr.map((s) => String(s).trim().toLowerCase()))]
+    .filter((s) => SELLABLE_SERVICES.includes(s));
+  return picked.length ? picked : ['queue'];
 }
 
 // ─── Create Stripe Checkout Session ──────────────────────────────────────────
@@ -462,6 +508,8 @@ async function createCheckoutSession(req, res, next) {
     const session = await stripeService.createCheckoutSession({
       customerId,
       driverId: driver.id,
+      // Which service(s) the driver chose at registration: queue, meter, or both.
+      services: normalizeServices(req.body && req.body.services),
       // Charged at checkout instead of getting a fresh trial:
       //   • grandfathered drivers who already had free access (carry a
       //     card_required_by stamp) — they're reactivating, not signing up.

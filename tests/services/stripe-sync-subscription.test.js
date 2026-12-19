@@ -118,3 +118,50 @@ describe('stripeService._formatDeclineReason', () => {
     expect(out.length).toBeLessThanOrEqual(280);
   });
 });
+
+// Per-line-item service helpers — queue and meter access are derived from which
+// price ids a subscription carries. Pure (no I/O).
+const stripeSvc = require('../../src/services/stripeService');
+
+describe('stripeService per-item service helpers', () => {
+  const makeSub = (...priceIds) => ({ items: { data: priceIds.map((id) => ({ id: `si_${id}`, price: { id } })) } });
+
+  test('subscriptionHasQueue / HasMeter / HasItem read the subscription line items', () => {
+    const prevQ = process.env.STRIPE_PRICE_ID;
+    const prevM = process.env.STRIPE_METER_PRICE_ID;
+    process.env.STRIPE_PRICE_ID       = 'price_queue';
+    process.env.STRIPE_METER_PRICE_ID = 'price_meter';
+    try {
+      const both      = makeSub('price_queue', 'price_meter');
+      const queueOnly = makeSub('price_queue');
+      const meterOnly = makeSub('price_meter');
+
+      expect(stripeSvc.subscriptionHasItem(both, 'price_queue')).toBe(true);
+      expect(stripeSvc.subscriptionHasQueue(both)).toBe(true);
+      expect(stripeSvc.subscriptionHasMeter(both)).toBe(true);
+
+      expect(stripeSvc.subscriptionHasQueue(queueOnly)).toBe(true);
+      expect(stripeSvc.subscriptionHasMeter(queueOnly)).toBe(false);
+
+      expect(stripeSvc.subscriptionHasQueue(meterOnly)).toBe(false);
+      expect(stripeSvc.subscriptionHasMeter(meterOnly)).toBe(true);
+
+      expect(stripeSvc.queueItemId(queueOnly)).toBe('si_price_queue');
+      expect(stripeSvc.meterItemId(queueOnly)).toBeNull();
+
+      expect(stripeSvc.priceIdForService('queue')).toBe('price_queue');
+      expect(stripeSvc.priceIdForService('meter')).toBe('price_meter');
+      expect(stripeSvc.priceIdForService('bogus')).toBeNull();
+    } finally {
+      if (prevQ === undefined) delete process.env.STRIPE_PRICE_ID;       else process.env.STRIPE_PRICE_ID = prevQ;
+      if (prevM === undefined) delete process.env.STRIPE_METER_PRICE_ID; else process.env.STRIPE_METER_PRICE_ID = prevM;
+    }
+  });
+
+  test('missing items / price id → false / null (never throws)', () => {
+    expect(stripeSvc.subscriptionHasItem(null, 'x')).toBe(false);
+    expect(stripeSvc.subscriptionHasItem({}, 'x')).toBe(false);
+    expect(stripeSvc.subscriptionHasItem({ items: { data: [] } }, 'x')).toBe(false);
+    expect(stripeSvc.queueItemId({ items: { data: [] } })).toBeNull();
+  });
+});

@@ -75,8 +75,36 @@ function routeDriver(profile) {
     return;
   }
 
-  // 3. All good → dashboard
-  showView('view-dashboard');
+  // 3. Subscription live — route by which service(s) they hold. A meter-only
+  //    driver (queue_access false, meter_access true) opens straight to the Meter
+  //    with the queue tabs hidden; everyone with queue lands on the dashboard.
+  //    queue_access is treated as true when the flag is absent (older profile
+  //    payload) so an existing queue driver is never misrouted.
+  applyServiceNav(profile);
+  const hasQueue = profile.queue_access !== false;
+  const hasMeter = !!profile.meter_access;
+  if (!hasQueue && hasMeter) {
+    showView('view-meter');
+  } else {
+    showView('view-dashboard');
+  }
+}
+
+// ─── Service-based nav gating ─────────────────────────────────────────────────
+// Hide the queue-only tabs (Home / Schedule / History) for a meter-only driver.
+// The Meter and Account tabs always show. No-op when billing is disabled (staging
+// / soft-launch) — everything is unlocked there.
+const QUEUE_TABS = ['view-dashboard', 'view-schedule', 'view-history'];
+function applyServiceNav(profile) {
+  const items = document.querySelectorAll('#main-nav .nav-item');
+  if (!window.__APP_CONFIG__ || !window.__APP_CONFIG__.billingEnabled) {
+    items.forEach((b) => { b.style.display = ''; });
+    return;
+  }
+  const hasQueue = profile ? profile.queue_access !== false : true;
+  items.forEach((btn) => {
+    btn.style.display = QUEUE_TABS.includes(btn.dataset.view) && !hasQueue ? 'none' : '';
+  });
 }
 
 // ─── Mid-session subscription lapse ───────────────────────────────────────────
@@ -92,14 +120,22 @@ window.onMeterAccessChanged = (hasAccess) => {
   if (driverProfile) driverProfile.meter_access = !!hasAccess;
 };
 
+// Keep the in-memory queue flag + nav in step when the driver adds or drops the
+// queue service from Account → Your Services (revealing/hiding the queue tabs).
+window.onQueueAccessChanged = (hasAccess) => {
+  if (driverProfile) driverProfile.queue_access = !!hasAccess;
+  applyServiceNav(driverProfile);
+};
+
 let reroutingSubscriptionLapse = false;
 window.onSubscriptionRequired = async (data) => {
-  // Any meter add-on 402 (meter_access_required gate, meter_charge_failed on a
-  // declined unlock, etc.) is NOT a main-subscription lapse — the meter screen
-  // handles it inline (paywall + error). Don't bounce the whole app to the
-  // billing lockout screen, which would also yank the driver off the paywall
-  // right after a failed unlock.
-  if (data && typeof data.error === 'string' && data.error.startsWith('meter_')) return;
+  // A per-service 402 (meter_* or queue_* — the access gate, or a declined
+  // add-on charge) is NOT a main-subscription lapse. The meter screen / the
+  // Account → Your Services card handle these inline (paywall + error). Don't
+  // bounce the whole app to the billing lockout screen, which would also yank the
+  // driver off the paywall right after a failed unlock.
+  if (data && typeof data.error === 'string'
+      && (data.error.startsWith('meter_') || data.error.startsWith('queue_'))) return;
 
   if (reroutingSubscriptionLapse) return;
   reroutingSubscriptionLapse = true;

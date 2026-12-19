@@ -146,6 +146,18 @@ async function cancel(req, res, next) {
     const driver = await Driver.findById(req.driverId);
     if (!driver) return res.status(401).json({ error: 'Driver not found' });
 
+    // Meter is their only paid service → dropping it = cancelling the account.
+    // Send them to the dedicated cancellation flow instead of nuking the sub here
+    // (symmetric with queue/cancel). A "both" driver keeps the queue item. Only
+    // guard when they ACTUALLY hold the meter and nothing else; with no meter to
+    // drop this stays an idempotent 200 no-op.
+    if (driver.meter_access && !driver.queue_access) {
+      return res.status(409).json({
+        error:   'last_service',
+        message: 'The meter is your only service. To stop it, cancel your subscription from Billing.',
+      });
+    }
+
     if (driver.stripe_subscription_id) {
       try {
         await stripeService.removeMeterItem(driver.stripe_subscription_id, { prorate: false });

@@ -9,8 +9,15 @@ const TABLE = 'drivers';
 // BILLING_ENABLED=false (soft-launch / staging), matching the other gates.
 const BILLING_ENABLED      = process.env.BILLING_ENABLED !== 'false';
 const SERVICEABLE_STATUSES = ['active', 'trialing'];
+// "Serviceable by the bot" = a live subscription that includes the QUEUE service.
+// Queue and the Taxi Meter are now independent line items, so a meter-only driver
+// has an active subscription but queue_access=false and must never be picked up by
+// the scheduler/monitor. Bypassed entirely when BILLING_ENABLED=false.
 function gateServiceableStatus(q) {
-  if (BILLING_ENABLED) q.whereIn('subscription_status', SERVICEABLE_STATUSES);
+  if (BILLING_ENABLED) {
+    q.whereIn('subscription_status', SERVICEABLE_STATUSES)
+     .where('queue_access', true);
+  }
 }
 
 // Columns safe to return to API consumers (excludes credentials and tokens)
@@ -30,6 +37,9 @@ const PUBLIC_FIELDS = [
   // Taxi Meter add-on ($16/mo) — true when the live subscription carries the
   // meter price item. Drives the meter paywall vs. unlocked meter in the app.
   'meter_access',
+  // Queue Management ($16/mo) — true when the live subscription carries the queue
+  // price item. Drives the queue UI vs. "add queue" upsell, and bot serviceability.
+  'queue_access',
   // Stripe's reason for the most recent failed charge (cleared on success) —
   // shown on the Payment Required screen so drivers don't retry a bad card blind
   'last_payment_error',

@@ -170,3 +170,57 @@ document.getElementById('meter-search').addEventListener('input', () => {
 document.getElementById('btn-filter-meter').addEventListener('click', () => loadMeterTrips(1));
 document.getElementById('meter-month').addEventListener('change', () => loadMeterTrips(1));
 document.getElementById('meter-year').addEventListener('change',  () => loadMeterTrips(1));
+
+// ─── Rates of fare (admin-managed; drivers read these) ─────────────────────────
+function setMeterRateInputs(r) {
+  if (!r) return;
+  const set = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = v; };
+  set('rate-base',        r.baseFare);
+  set('rate-permile',     r.perMile);
+  set('rate-perhour',     r.perHour);
+  set('rate-airport',     r.airportFee);
+  set('rate-flat-amount', r.flatRateAmount);
+  set('rate-flat-miles',  r.flatRateMiles);
+  const upd = document.getElementById('meter-rates-updated');
+  if (upd) upd.textContent = r.updatedAt ? ('Last updated ' + meterDateTime(r.updatedAt)) : '';
+}
+
+async function loadMeterRates() {
+  const statusEl = document.getElementById('meter-rates-status');
+  try {
+    const r = await api('/api/admin/meter/rates');
+    if (r) setMeterRateInputs(r);
+  } catch (err) {
+    if (statusEl) { statusEl.textContent = err.message; statusEl.style.color = 'var(--red)'; }
+  }
+}
+
+async function saveMeterRates() {
+  const btn      = document.getElementById('btn-save-rates');
+  const statusEl = document.getElementById('meter-rates-status');
+  const num = (id) => { const v = parseFloat(document.getElementById(id).value); return Number.isFinite(v) ? v : undefined; };
+  const body = {
+    baseFare:       num('rate-base'),
+    perMile:        num('rate-permile'),
+    perHour:        num('rate-perhour'),
+    airportFee:     num('rate-airport'),
+    flatRateAmount: num('rate-flat-amount'),
+    flatRateMiles:  num('rate-flat-miles'),
+  };
+  if (statusEl) statusEl.textContent = '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    const r = await api('/api/admin/meter/rates', { method: 'PUT', body: JSON.stringify(body) });
+    if (r) {
+      setMeterRateInputs(r);
+      if (statusEl) { statusEl.textContent = '✓ Saved — drivers’ meters will pick these up.'; statusEl.style.color = 'var(--green)'; }
+    }
+  } catch (err) {
+    if (statusEl) { statusEl.textContent = err.message || 'Could not save rates.'; statusEl.style.color = 'var(--red)'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save rates'; }
+  }
+}
+
+document.getElementById('btn-save-rates') &&
+  document.getElementById('btn-save-rates').addEventListener('click', saveMeterRates);

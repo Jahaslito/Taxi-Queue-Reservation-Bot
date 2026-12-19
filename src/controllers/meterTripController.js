@@ -14,13 +14,16 @@
 // address, so history never fails to save because a lookup timed out.
 
 const MeterTrip = require('../models/MeterTrip');
-const { reverseGeocode } = require('../services/geocodingService');
+const { reverseGeocode, forwardGeocode, suggestPlaces, retrievePlace, routeEstimate } = require('../services/geocodingService');
+
+const MI_PER_M = 1 / 1609.344;
 
 // pg returns DECIMAL columns as strings; convert them back to numbers for the client.
 const NUMERIC_FIELDS = [
   'total_miles', 'billed_miles', 'start_lat', 'start_lng', 'end_lat', 'end_lng',
   'base_fare', 'per_mile', 'per_hour', 'airport_fee',
   'fare_flag', 'fare_mileage', 'fare_time', 'fare_fees', 'fare_total',
+  'flat_amount', 'flat_beyond',
 ];
 
 function serialize(row) {
@@ -73,6 +76,9 @@ async function create(req, res, next) {
       fare_time:        nn(b.fare_time),
       fare_fees:        nn(b.fare_fees),
       fare_total:       nn(b.fare_total),
+      flat_applied:     !!b.flat_applied,
+      flat_amount:      nn(b.flat_amount),
+      flat_beyond:      nn(b.flat_beyond),
     };
 
     let saved;
@@ -118,4 +124,75 @@ async function years(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { create, list, years };
+// ─── Address autocomplete (two-step: suggest → retrieve) ──────────────────────
+// GET /meter/geocode-suggest?q&session&lat&lng — typeahead candidates (id+label)
+// for the estimate's From/To boxes. lat/lng (current location) bias local results.
+async function geocodeSuggest(req, res, next) {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) return res.json({ suggestions: [] });
+    const lat = coord(req.query.lat), lng = coord(req.query.lng);
+    const bias = (lat != null && lng != null) ? { lat, lng } : null;
+    const session = String(req.query.session || '').slice(0, 64);
+    const list = await suggestPlaces(q, bias, session, 6);
+    res.json({ suggestions: list.map((s) => ({ id: s.id, label: s.label })) });
+  } catch (err) { next(err); }
+}
+
+// GET /meter/geocode-retrieve?id&session — resolve a picked suggestion to coords.
+async function geocodeRetrieve(req, res, next) {
+  try {
+    const id = String(req.query.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'missing_id' });
+    const session = String(req.query.session || '').slice(0, 64);
+    const place = await retrievePlace(id, session);
+    if (!place) return res.status(404).json({ error: 'place_not_found' });
+    res.json({ lat: place.lat, lng: place.lng, address: place.address });
+  } catch (err) { next(err); }
+}
+
+// ─── Upfront fare estimate ────────────────────────────────────────────────────
+// GET /meter/estimate — resolves a FROM and a TO point (each given as either
+// coordinates, from a picked suggestion, or free text to geocode) and routes
+// between them, returning distance + duration. lat/lng (current location) biases
+// any text geocoding. The client applies the current rates so the quote matches
+// the meter. The Mapbox token stays server-side.
+//
+// Resolve a point from coords-or-text; returns { lat, lng, address } or null.
+async function resolvePoint(latQ, lngQ, textQ, bias) {
+  const lat = coord(latQ), lng = coord(lngQ);
+  if (lat != null && lng != null) return { lat, lng, address: null };
+  const text = String(textQ || '').trim();
+  if (!text) return null;
+  return forwardGeocode(text, bias);
+}
+
+async function estimate(req, res, next) {
+  try {
+    const bLat = coord(req.query.lat), bLng = coord(req.query.lng);
+    const bias = (bLat != null && bLng != null) ? { lat: bLat, lng: bLng } : null;
+
+    const from = await resolvePoint(req.query.fromLat, req.query.fromLng, req.query.from, bias);
+    if (!from) return res.status(400).json({ error: 'origin_not_found' });
+
+    const to = await resolvePoint(req.query.toLat, req.query.toLng, req.query.to, bias || from);
+    if (!to) return res.status(404).json({ error: 'destination_not_found' });
+
+    const route = await routeEstimate(from.lat, from.lng, to.lat, to.lng);
+    if (!route || route.distanceMeters == null) return res.status(502).json({ error: 'route_unavailable' });
+
+    res.json({
+      distance_miles:   Math.round(route.distanceMeters * MI_PER_M * 1000) / 1000,
+      duration_seconds: route.durationSeconds,
+      approx:           !!route.approx,
+      from_address:     from.address,
+      from_lat:         from.lat,
+      from_lng:         from.lng,
+      to_address:       to.address,
+      to_lat:           to.lat,
+      to_lng:           to.lng,
+    });
+  } catch (err) { next(err); }
+}
+
+module.exports = { create, list, years, estimate, geocodeSuggest, geocodeRetrieve };

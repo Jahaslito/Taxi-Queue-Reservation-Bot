@@ -546,6 +546,9 @@
     <button class="nav-link" data-page="page-logs">
       <span class="icon">📋</span><span>Activity Logs</span>
     </button>
+    <button class="nav-link" data-page="page-login-events">
+      <span class="icon">🔐</span><span>Login Activity</span>
+    </button>
     <button class="nav-link" data-page="page-sos">
       <span class="icon">🚨</span><span>SOS Alerts</span>
       <span id="sos-nav-badge" style="display:none;margin-left:auto;min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 5px;">0</span>
@@ -784,11 +787,134 @@
     </div>
   </div>
 
+  <!-- ══════════ LOGIN ACTIVITY PAGE ══════════ -->
+  <div class="page" id="page-login-events">
+    <div class="page-header">
+      <h1>🔐 Login Activity</h1>
+      <p>Every driver and admin sign-in attempt — successful and failed — with where it came from</p>
+    </div>
+
+    <div class="filter-bar" style="flex-wrap:wrap;">
+      <input class="search-input" id="le-search" placeholder="Email, name, taxi #, username, IP, city…" style="min-width:220px;" aria-label="Search login attempts" />
+      <select class="search-input" id="le-result" style="max-width:150px;" aria-label="Result">
+        <option value="">All results</option>
+        <option value="success">Successful</option>
+        <option value="failed">Failed</option>
+      </select>
+      <select class="search-input" id="le-type" style="max-width:150px;" aria-label="Account type">
+        <option value="">All accounts</option>
+        <option value="driver">Drivers</option>
+        <option value="admin">Admins</option>
+      </select>
+      <select class="search-input" id="le-reason" style="max-width:180px;" aria-label="Failure reason">
+        <option value="">All reasons</option>
+        <option value="bad_password">Wrong password</option>
+        <option value="unknown_account">Unknown account</option>
+        <option value="inactive">Account inactive</option>
+        <option value="rate_limited">Rate limited</option>
+        <option value="invalid_request">Invalid request</option>
+        <option value="server_error">Server error</option>
+        <option value="aborted">Client aborted</option>
+      </select>
+      <select class="search-input" id="le-country" style="max-width:160px;" aria-label="Country">
+        <option value="">All countries</option>
+      </select>
+      <input class="search-input" id="le-from" type="date" style="max-width:165px;" title="From (Pacific)" aria-label="From date" />
+      <input class="search-input" id="le-to"   type="date" style="max-width:165px;" title="To (Pacific)"   aria-label="To date" />
+      <button class="btn btn-ghost btn-sm" id="btn-filter-login-events">Filter</button>
+      <button class="btn btn-ghost btn-sm" id="btn-reset-login-events">Reset</button>
+    </div>
+
+    <!-- Totals for the active filter -->
+    <div class="stats-grid" id="le-summary" style="display:none;">
+      <div class="stat-card teal">
+        <div class="stat-label">Attempts</div>
+        <div class="stat-value" id="le-sum-total">0</div>
+        <div class="stat-sub">for this filter</div>
+      </div>
+      <div class="stat-card green">
+        <div class="stat-label">Successful</div>
+        <div class="stat-value" id="le-sum-success">0</div>
+        <div class="stat-sub">signed in</div>
+      </div>
+      <div class="stat-card red">
+        <div class="stat-label">Failed</div>
+        <div class="stat-value" id="le-sum-failed">0</div>
+        <div class="stat-sub">rejected or blocked</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Unique IPs</div>
+        <div class="stat-value" id="le-sum-ips">0</div>
+        <div class="stat-sub">distinct addresses</div>
+      </div>
+    </div>
+
+    <div class="table-wrap" style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+      <table id="le-table" style="min-width:1040px;">
+        <thead><tr>
+          <th>Time (PT)</th>
+          <th>Result</th>
+          <th>Account</th>
+          <th>Typed in</th>
+          <th>Reason</th>
+          <th>Location</th>
+          <th>IP</th>
+          <th>Device</th>
+        </tr></thead>
+        <tbody id="le-table-body">
+          <tr><td colspan="8" style="text-align:center;color:var(--muted2);padding:24px;">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination bar -->
+    <div id="le-pagination" style="display:none; align-items:center; justify-content:space-between;
+         padding:14px 24px 20px; gap:12px; flex-wrap:wrap;">
+      <span id="le-page-info" style="font-size:13px;color:var(--muted2);"></span>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="btn btn-ghost btn-sm" id="le-prev" disabled>← Prev</button>
+        <span id="le-page-label" style="font-size:13px;color:var(--muted2);white-space:nowrap;min-width:80px;text-align:center;"></span>
+        <button class="btn btn-ghost btn-sm" id="le-next" disabled>Next →</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ══════════ TAXI METER PAGE ══════════ -->
   <div class="page" id="page-meter">
     <div class="page-header">
       <h1>🚕 Taxi Meter Trips</h1>
       <p>Completed meter rides across all drivers</p>
+    </div>
+
+    <!-- Rates of fare — admin-managed (MTS). Every driver's meter reads these. -->
+    <div style="background:var(--bg2);border:1px solid var(--border);border-radius:14px;padding:20px 22px;margin-bottom:24px;max-width:860px;">
+      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <h2 style="font-size:17px;margin:0;color:var(--white);">Rates of fare</h2>
+        <span id="meter-rates-updated" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <p style="font-size:13px;color:var(--muted2);margin:6px 0 18px;line-height:1.5;max-width:620px;">
+        MTS-approved maximums applied by every driver's meter (drivers see them read-only).
+        Update here whenever MTS revises the approved rates. The flat airport rate is a fixed
+        fare that covers the first few miles from the airport; past that distance the meter resumes.
+      </p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;">
+        <label style="font-size:12px;font-weight:600;color:var(--muted2);display:block;">Base / flag ($)
+          <input class="search-input" type="number" id="rate-base" step="0.10" min="0" style="margin-top:6px;width:100%;"></label>
+        <label style="font-size:12px;font-weight:600;color:var(--muted2);display:block;">Per mile ($)
+          <input class="search-input" type="number" id="rate-permile" step="0.10" min="0" style="margin-top:6px;width:100%;"></label>
+        <label style="font-size:12px;font-weight:600;color:var(--muted2);display:block;">Per hour — waiting ($)
+          <input class="search-input" type="number" id="rate-perhour" step="0.50" min="0" style="margin-top:6px;width:100%;"></label>
+        <label style="font-size:12px;font-weight:600;color:var(--muted2);display:block;">Airport access fee ($)
+          <input class="search-input" type="number" id="rate-airport" step="0.01" min="0" style="margin-top:6px;width:100%;"></label>
+        <label style="font-size:12px;font-weight:600;color:var(--muted2);display:block;">Flat airport rate ($)
+          <input class="search-input" type="number" id="rate-flat-amount" step="1" min="0" style="margin-top:6px;width:100%;"></label>
+        <label style="font-size:12px;font-weight:600;color:var(--muted2);display:block;">Flat rate distance (mi)
+          <input class="search-input" type="number" id="rate-flat-miles" step="0.5" min="0.1" style="margin-top:6px;width:100%;"></label>
+      </div>
+      <div style="display:flex;align-items:center;gap:14px;margin-top:20px;flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" id="btn-save-rates">Save rates</button>
+        <span id="meter-rates-status" style="font-size:13px;"></span>
+      </div>
     </div>
 
     <div class="filter-bar">
@@ -1930,6 +2056,7 @@
 <script src="/js/admin/drivers.controller.js"></script>
 <script src="/js/admin/logs.controller.js"></script>
 <script src="/js/admin/meterTrips.controller.js"></script>
+<script src="/js/admin/loginEvents.controller.js?v=1"></script>
 <script src="/js/admin/overview.controller.js"></script>
 <script src="/js/admin/watchlist.controller.js"></script>
 <script src="/js/admin/monitor.controller.js"></script>
